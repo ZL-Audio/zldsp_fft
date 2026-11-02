@@ -1,12 +1,12 @@
 # zldsp::fft
 
-A header-only C++ Fast Fourier Transform (FFT) library built with [Google Highway](https://github.com/google/highway).
+`zldsp::fft` is a header-only C++ Fast Fourier Transform (FFT) library built with [Google Highway](https://github.com/google/highway).
 
-If you want to develop zldsp::fft, please refer to [zldsp_fft_develop](https://github.com/ZL-Audio/zldsp_fft_develop).
+If you want to develop `zldsp::fft`, please refer to [zldsp_fft_develop](https://github.com/ZL-Audio/zldsp_fft_develop).
 
 ## Key Features
 
-- Header-Only: This library does not require any CMake target or external binary.
+- Header-Only: This library does not require any CMake target or external binary (for static dispatch).
 - Cross-Platform SIMD: This library supports SSE2/SSE4/AVX2/NEON.
 - Flexible Data Layouts: This library supports AoS/SoA for complex numbers.
 
@@ -21,14 +21,19 @@ If you want to develop zldsp::fft, please refer to [zldsp_fft_develop](https://g
 
 ## Usage
 
+`zldsp::fft` supports three dispatch methods:
+
+- **Static Dispatch**: Compile for a single fixed SIMD target (`zldsp::fft::CFFT<F>`, `zldsp::fft::RFFT<F>`) with direct calls.
+- **Caller-owned Dynamic Dispatch**: Compile multiple SIMD targets in a single translation unit via `<hwy/foreach_target.h>` and dispatch at plan creation. Recommended for **GCC and Clang** (`clang++` / `clang-cl`).
+- **Separately Compiled Dispatch**: Compile each x86-64 SIMD backend (`SSE2`, `SSE4`, `AVX2`) as a separate object library with dedicated ISA flags and dispatch at plan creation. Recommended for **MSVC** (and supported on GCC/Clang).
+
 ### Static Dispatch
+
+Include [`zldsp_fft_cfft.hpp`](src/zldsp_fft_cfft.hpp) / [`zldsp_fft_rfft.hpp`](src/zldsp_fft_rfft.hpp), define `HWY_COMPILE_ONLY_STATIC`, and select the target ISA with compiler flags:
 
 ```cmake
 target_compile_definitions(my_static_target PRIVATE HWY_COMPILE_ONLY_STATIC)
 ```
-
-Use the compiler's architecture option to select an SSE, AVX2, or NEON static
-target.
 
 | SIMD Target | GCC/Clang                         | MSVC             |
 | ----------- | --------------------------------- | ---------------- |
@@ -37,19 +42,26 @@ target.
 | AVX2        | `-march=x86-64-v3 -maes -mpclmul` | `/arch:AVX2`     |
 | NEON        | `-march=armv8-a+simd`             | `/arch:armv8.0`  |
 
-See [`static_dispatch_caller`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/static_dispatch_caller.cpp) for CFFT and RFFT static dispatch examples with AoS and SoA layouts.
+See [`static_dispatch_caller.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/static_dispatch_caller.cpp) for complete examples.
 
 ### Caller-owned Dynamic Dispatch
 
-For example, an x86 application can enable only SSE2 and AVX2:
+Re-include [`zldsp_fft_cfft-inl.hpp`](src/zldsp_fft_cfft-inl.hpp) and [`zldsp_fft_rfft-inl.hpp`](src/zldsp_fft_rfft-inl.hpp) with `<hwy/foreach_target.h>` in a wrapper translation unit to instantiate `zldsp::fft::HWY_NAMESPACE::CFFT<F>` / `RFFT<F>` per target and dispatch plan creation with `HWY_DYNAMIC_DISPATCH`.
+
+Because `zldsp::fft` only supports 128-bit and 256-bit fixed-width SIMD, you must define `HWY_DISABLED_TARGETS` to disable unsupported targets (such as AVX-512 or SVE) and compile for your oldest supported baseline (e.g., `-march=x86-64` for SSE2):
 
 ```cmake
 target_compile_definitions(my_dynamic_target PRIVATE "HWY_DISABLED_TARGETS=~(HWY_SSE2|HWY_AVX2)")
 ```
 
-Compile this target for the oldest supported baseline (for example, `-march=x86-64` for SSE2).
+See [`dynamic_dispatch_wrapper.hpp`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/dynamic_dispatch_wrapper.hpp), [`dynamic_dispatch_wrapper.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/dynamic_dispatch_wrapper.cpp), and [`dynamic_dispatch_caller.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/dynamic_dispatch_caller.cpp).
 
-See [`wrapper`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/dynamic_dispatch_wrapper.cpp), its [`interface`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/dynamic_dispatch_wrapper.hpp), and [`dynamic_dispatch_caller`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/dynamic_dispatch_caller.cpp) for CFFT and RFFT dynamic dispatch examples with AoS and SoA layouts.
+> [!WARNING]
+> MSVC may cause **severe performance degradation** when the dispatch target is AVX2 and the baseline is SSE2. Use **Separately Compiled Dispatch** for runtime dispatch with MSVC.
+
+### Separately Compiled Dispatch
+
+With Highway available as the `hwy` target, [`separate_dispatch.cmake`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/separate_dispatch.cmake) compiles [`dynamic_dispatch_wrapper.cpp`](https://github.com/ZL-Audio/zldsp_fft_develop/tree/main/examples/dynamic_dispatch_wrapper.cpp) once per x86-64 backend with `HWY_COMPILE_ONLY_STATIC` and matching ISA flags, then links them into `zldsp_fft_separate_dispatch`:
 
 ## License
 

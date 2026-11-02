@@ -304,6 +304,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     inline void execute_cfft_order_5(InPtr in, OutPtr out, const F* w_r, const F* w_i) noexcept {
         static constexpr hn::ScalableTag<F> d;
         static constexpr size_t lanes = hn::MaxLanes(d);
+        static constexpr size_t vector_bytes = d.MaxBytes();
         static constexpr F kInvSqrt2 = static_cast<F>(1.0 / std::numbers::sqrt2);
 
         HWY_ALIGN F tmp_r[32];
@@ -341,10 +342,10 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
 
             const auto v0_r = y10_r, v0_i = y10_i;
             const auto v1_r = hn::Mul(hn::Add(y11_r, y11_i), inv_sqrt2),
-                       v1_i = hn::Mul(hn::Sub(y11_i, y11_r), inv_sqrt2);
+                v1_i = hn::Mul(hn::Sub(y11_i, y11_r), inv_sqrt2);
             const auto v2_r = y12_i, v2_i = hn::Neg(y12_r);
             const auto v3_r = hn::Mul(hn::Sub(y13_i, y13_r), inv_sqrt2),
-                       v3_i = hn::Mul(hn::Neg(hn::Add(y13_r, y13_i)), inv_sqrt2);
+                v3_i = hn::Mul(hn::Neg(hn::Add(y13_r, y13_i)), inv_sqrt2);
 
             const auto z00_r = hn::Add(y00_r, v0_r), z00_i = hn::Add(y00_i, v0_i);
             const auto z01_r = hn::Add(y01_r, v1_r), z01_i = hn::Add(y01_i, v1_i);
@@ -564,8 +565,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                 }
             }
 
-            static constexpr size_t kOffset1 = (sizeof(F) == 8 && lanes == 4) ? 16 : 8;
-            static constexpr size_t kOffset2 = (sizeof(F) == 8 && lanes == 4) ? 8 : 16;
+            static constexpr size_t kOffset1 = (vector_bytes == 32) ? 16 : 8;
+            static constexpr size_t kOffset2 = (vector_bytes == 32) ? 8 : 16;
 
             for (size_t k = 0; k < 8; k += lanes) {
                 const auto i1 = hn::Load(d, tmp_i + kOffset1 + k), r1 = hn::Load(d, tmp_r + kOffset1 + k);

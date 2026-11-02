@@ -484,9 +484,10 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      */
     template <bool is_forward, typename F, typename InPtr>
     HWY_INLINE void execute_hybrid_macro(const CFFTState<F>& state, InPtr in) noexcept {
+        static constexpr size_t vector_bytes = hn::ScalableTag<F>{}.MaxBytes();
         F* HWY_RESTRICT macro_workspace = state.workspace.get();
         const F* HWY_RESTRICT w = state.macro_w.get();
-        if constexpr (HWY_TARGET == HWY_AVX2) {
+        if constexpr (vector_bytes == 32) {
             common::radix4_first_pass_dif_compact_aosoa<is_forward>(
                 in, macro_workspace, state.cfft_size, w, state.macro_stages[0].tile_width, state.macro_w_tile.get());
         } else {
@@ -497,10 +498,11 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         const size_t remaining_stages = state.num_macro_stages - 1;
         if (remaining_stages != 0) {
             const size_t width = state.cfft_size >> 4;
-            if constexpr (HWY_TARGET == HWY_AVX2) {
+            if constexpr (vector_bytes == 32) {
                 common::radix4_dif_compact_aosoa_depth_first(macro_workspace,
                                                              state.cfft_size, width, remaining_stages,
-                                                             w, state.macro_stages.data() + 1, state.macro_w_tile.get());
+                                                             w, state.macro_stages.data() + 1,
+                                                             state.macro_w_tile.get());
             } else {
                 common::radix4_dif_aosoa_depth_first(macro_workspace,
                                                      state.cfft_size, width, remaining_stages,
@@ -670,7 +672,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     template <typename F, typename OutPtr>
     HWY_INLINE void execute_rfft_forward_post(SoAPtr<F> in, OutPtr out, const size_t cfft_order,
                                               const F* HWY_RESTRICT w) noexcept {
-        dispatch_rfft_tag<F>(cfft_order, [&](auto d) {
+        dispatch_rfft_tag<F>(cfft_order, [&](auto d) HWY_ATTR {
             execute_rfft_forward_post_internal(d, in, out, cfft_order, w);
         });
     }
@@ -687,8 +689,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      */
     template <typename D, typename F, typename Ptr>
     HWY_INLINE void execute_rfft_forward_post_inplace_internal(D d, Ptr buffer,
-                                                              const size_t cfft_order,
-                                                              const F* HWY_RESTRICT w) noexcept {
+                                                               const size_t cfft_order,
+                                                               const F* HWY_RESTRICT w) noexcept {
         const size_t cfft_size = static_cast<size_t>(1) << cfft_order;
         static constexpr size_t lanes = hn::MaxLanes(d);
 
@@ -743,8 +745,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      */
     template <typename F, typename Ptr>
     HWY_INLINE void execute_rfft_forward_post_inplace(Ptr buffer, const size_t cfft_order,
-                                                     const F* HWY_RESTRICT w) noexcept {
-        dispatch_rfft_tag<F>(cfft_order, [&](auto d) {
+                                                      const F* HWY_RESTRICT w) noexcept {
+        dispatch_rfft_tag<F>(cfft_order, [&](auto d) HWY_ATTR {
             execute_rfft_forward_post_inplace_internal(d, buffer, cfft_order, w);
         });
     }
@@ -829,7 +831,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     template <typename F, typename InPtr>
     HWY_INLINE void execute_rfft_backward_pre(InPtr in, SoAPtr<F> out, const size_t cfft_order,
                                               const F* HWY_RESTRICT w) noexcept {
-        dispatch_rfft_tag<F>(cfft_order, [&](auto d) {
+        dispatch_rfft_tag<F>(cfft_order, [&](auto d) HWY_ATTR {
             execute_rfft_backward_pre_internal(d, in, out, cfft_order, w);
         });
     }
@@ -932,7 +934,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     HWY_INLINE void execute_rfft_convolve(std::array<const F*, 2> in, SpectrumPtr spectrum,
                                           std::array<F*, 2> out, const size_t cfft_order,
                                           const F* HWY_RESTRICT w) noexcept {
-        dispatch_rfft_tag<F>(cfft_order, [&](auto d) {
+        dispatch_rfft_tag<F>(cfft_order, [&](auto d) HWY_ATTR {
             execute_rfft_convolve_internal(d, in, spectrum, out, cfft_order, w);
         });
     }
@@ -1016,7 +1018,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     HWY_INLINE void execute_rfft_forward_sqr_mag_post(SoAPtr<F> in, F* HWY_RESTRICT out,
                                                       const size_t cfft_order,
                                                       const F* HWY_RESTRICT w) noexcept {
-        dispatch_rfft_tag<F>(cfft_order, [&](auto d) {
+        dispatch_rfft_tag<F>(cfft_order, [&](auto d) HWY_ATTR {
             execute_rfft_forward_sqr_mag_post_internal(d, in, out, cfft_order, w);
         });
     }
