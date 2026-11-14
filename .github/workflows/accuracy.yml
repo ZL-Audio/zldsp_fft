@@ -14,12 +14,13 @@ concurrency:
 
 jobs:
   build_and_test:
-    name: ${{ matrix.platform.name }}
+    name: ${{ matrix.platform.name }} ${{ matrix.kind }} Accuracy (float + double)
     runs-on: ${{ matrix.platform.os }}
     timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
+        kind: [cfft, rfft]
         platform:
           - name: Linux SSE2
             os: ubuntu-latest
@@ -59,7 +60,16 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: '3.13'
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: zldsp_fft_develop/benchmark/requirements-accuracy.txt
+
+      - name: Install FLINT reference
+        run: |
+          python -m pip install --only-binary=:all: -r benchmark/requirements-accuracy.txt
+
+      - name: Validate reference and sample transport
+        run: python -m unittest discover -s benchmark -p test_flint_reference.py -v
 
       - name: Show build tools
         run: |
@@ -76,22 +86,18 @@ jobs:
         if: runner.os == 'macOS'
         run: sysctl -n machdep.cpu.brand_string
 
-      - name: CFFT float library and API agreement
+      - name: FLINT library accuracy (float)
         run: |
-          python -u benchmark/run.py accuracy cfft 2 20 ${{ matrix.platform.flags }}
-          python -u benchmark/run.py accuracy cfft 2 20 --apis ${{ matrix.platform.flags }}
+          python -u benchmark/run.py accuracy ${{ matrix.kind }} 2 20 ${{ matrix.platform.flags }}
 
-      - name: CFFT double library and API agreement
+      - name: API consistency (float)
         run: |
-          python -u benchmark/run.py accuracy cfft 2 20 --double ${{ matrix.platform.flags }}
-          python -u benchmark/run.py accuracy cfft 2 20 --apis --double ${{ matrix.platform.flags }}
+          python -u benchmark/run.py accuracy ${{ matrix.kind }} 2 20 --apis ${{ matrix.platform.flags }}
 
-      - name: RFFT float library and API agreement
+      - name: FLINT library accuracy (double)
         run: |
-          python -u benchmark/run.py accuracy rfft 2 20 ${{ matrix.platform.flags }}
-          python -u benchmark/run.py accuracy rfft 2 20 --apis ${{ matrix.platform.flags }}
+          python -u benchmark/run.py accuracy ${{ matrix.kind }} 2 20 --double ${{ matrix.platform.flags }}
 
-      - name: RFFT double library and API agreement
+      - name: API consistency (double)
         run: |
-          python -u benchmark/run.py accuracy rfft 2 20 --double ${{ matrix.platform.flags }}
-          python -u benchmark/run.py accuracy rfft 2 20 --apis --double ${{ matrix.platform.flags }}
+          python -u benchmark/run.py accuracy ${{ matrix.kind }} 2 20 --apis --double ${{ matrix.platform.flags }}
