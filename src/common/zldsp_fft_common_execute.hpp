@@ -26,15 +26,11 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     template <typename F, size_t width>
     inline constexpr size_t get_fixed_stockham_w_stride() noexcept {
         constexpr size_t lanes = hn::MaxLanes(hn::ScalableTag<F>());
-        if constexpr (width == 4) {
-            return 6 * std::max<size_t>(4, lanes);
-        } else {
-            return 6 * std::max<size_t>(width, lanes);
-        }
+        return 6 * std::max<size_t>(width, lanes);
     }
 
     template <size_t n, size_t width, bool is_forward, typename F, typename OutPtr>
-    HWY_INLINE void execute_stockham_fixed_tail(F* HWY_RESTRICT current_in, F* HWY_RESTRICT current_out, OutPtr out,
+    HWY_INLINE void execute_stockham_fixed_tail(F* current_in, F* current_out, OutPtr out,
                                                 const F* HWY_RESTRICT w) noexcept {
         static_assert(width <= n / 4);
         if constexpr (width == n / 4) {
@@ -47,14 +43,14 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     }
 
     template <size_t order, bool is_forward, typename F, typename InPtr, typename OutPtr>
-    HWY_INLINE void execute_stockham_cfft_fixed(InPtr in, OutPtr out, F* HWY_RESTRICT workspace,
+    HWY_INLINE void execute_stockham_cfft_fixed(InPtr in, OutPtr out, F* workspace,
                                                 const F* HWY_RESTRICT w) noexcept {
         static_assert(order >= 6);
         static constexpr size_t n = static_cast<size_t>(1) << order;
         static constexpr size_t stride = get_cfft_stride<F>(n);
 
-        F* HWY_RESTRICT buffer0 = workspace;
-        F* HWY_RESTRICT buffer1 = workspace + 2 * stride;
+        F* const buffer0 = workspace;
+        F* const buffer1 = workspace + 2 * stride;
 
         if constexpr ((order & 1) == 0) {
             common::radix4_first_pass_fused_aosoa<is_forward>(in, buffer1, n);
@@ -93,8 +89,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     HWY_INLINE void execute_stockham_micro_generic(const CFFTState<F>& state, F* HWY_RESTRICT macro_leaf,
                                                    SoAPtr<F> out, F* HWY_RESTRICT micro_workspace) noexcept {
         const size_t micro_fft_size = static_cast<size_t>(1) << state.micro_order;
-        F* HWY_RESTRICT current_in = macro_leaf;
-        F* HWY_RESTRICT current_out = micro_workspace;
+        F* current_in = macro_leaf;
+        F* current_out = micro_workspace;
 
         if (state.micro_stages[0] == StageType::kRadix4FirstPass) {
             common::radix4_first_pass_aosoa(current_in, current_out, micro_fft_size);
@@ -126,7 +122,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     }
 
     /**
-     * execute Stockham CFFT
+     * execute Stockham CFFT; RFFT can reuse a workspace half as input or output across passes
      * @tparam is_forward
      * @tparam F
      * @tparam InPtr
@@ -141,7 +137,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @param w_strides
      */
     template <bool is_forward, typename F, typename InPtr, typename OutPtr>
-    HWY_INLINE void execute_stockham_cfft(InPtr in, OutPtr out, F* HWY_RESTRICT workspace,
+    HWY_INLINE void execute_stockham_cfft(InPtr in, OutPtr out, F* workspace,
                                           const size_t cfft_order, const size_t stride,
                                           const std::vector<StageType>& stages, const F* HWY_RESTRICT w,
                                           const std::vector<size_t>& w_strides) noexcept {
@@ -164,11 +160,11 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             return;
         }
         case 4: {
-            common::execute_cfft_order_4<is_forward, F>(in, out, w, w + 60);
+            common::execute_cfft_order_4<is_forward, F>(in, out, w, w + 3 * 4);
             return;
         }
         case 5: {
-            common::execute_cfft_order_5<is_forward, F>(in, out, w, w + 120);
+            common::execute_cfft_order_5<is_forward, F>(in, out, w, w + 3 * 8);
             return;
         }
         case 6:
@@ -202,8 +198,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             break;
         }
 
-        F* HWY_RESTRICT in_aosoa = workspace;
-        F* HWY_RESTRICT out_aosoa = workspace + 2 * stride;
+        F* in_aosoa = workspace;
+        F* out_aosoa = workspace + 2 * stride;
         const F* HWY_RESTRICT stage_w = w;
 
         if (stages[0] == StageType::kRadix4FirstPass) {
@@ -430,8 +426,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     }
 
     template <size_t micro_order, bool is_forward, typename F, typename OutPtr>
-    HWY_NOINLINE void execute_hybrid_tail(const CFFTState<F>& state, OutPtr out) noexcept {
-        static_assert(micro_order == 0 || (micro_order >= 8 && micro_order <= 10));
+    HWY_NOINLINE void execute_hybrid_tail(const CFFTState<F>& state, OutPtr out, F* HWY_RESTRICT scratch) noexcept {
+        static_assert(micro_order == 0 || (micro_order >= 8 && micro_order <= 11));
         const size_t micro_fft_size = [&]() {
             if constexpr (micro_order == 0) {
                 return static_cast<size_t>(1) << state.micro_order;
@@ -442,7 +438,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         const size_t micro_fft_size_padded = micro_fft_size + get_transpose_padding<F>();
 
         static constexpr size_t kTransposeTileRows = kHybridTransposeTileRows;
-        F* HWY_RESTRICT transpose_tile_r = state.workspace.get() + 2 * state.macro_stride;
+        F* HWY_RESTRICT transpose_tile_r = scratch + 2 * state.macro_stride;
         F* HWY_RESTRICT transpose_tile_i = transpose_tile_r + state.transpose_tile_stride;
         F* HWY_RESTRICT micro_workspace = transpose_tile_i + state.transpose_tile_stride;
 
@@ -456,7 +452,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                 const size_t output_row = tile_row_begin + tile_row;
                 const size_t macro_leaf_index = state.radix4_digit_reversal[output_row];
 
-                F* HWY_RESTRICT macro_leaf = state.workspace.get() + 2 * macro_leaf_index * micro_fft_size;
+                F* HWY_RESTRICT macro_leaf = scratch + 2 * macro_leaf_index * micro_fft_size;
                 SoAPtr<F> tile_row_output = make_soa<F>({
                     transpose_tile_r + tile_row * micro_fft_size_padded,
                     transpose_tile_i + tile_row * micro_fft_size_padded,
@@ -475,21 +471,22 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     }
 
     /**
-     * execute macro Cooley-Tukey DIF CFFT into the internal workspace
+     * execute macro Cooley-Tukey DIF CFFT into the scratch workspace
      * @tparam is_forward
      * @tparam F
      * @tparam InPtr
      * @param state CFFT state with at least one macro stage
      * @param in
+     * @param scratch aligned scratch of at least state.scratch_size elements
      */
     template <bool is_forward, typename F, typename InPtr>
-    HWY_INLINE void execute_hybrid_macro(const CFFTState<F>& state, InPtr in) noexcept {
+    HWY_INLINE void execute_hybrid_macro(const CFFTState<F>& state, InPtr in, F* HWY_RESTRICT scratch) noexcept {
         static constexpr size_t vector_bytes = hn::ScalableTag<F>{}.MaxBytes();
-        F* HWY_RESTRICT macro_workspace = state.workspace.get();
+        F* HWY_RESTRICT macro_workspace = scratch;
         const F* HWY_RESTRICT w = state.macro_w.get();
         if constexpr (vector_bytes == 32) {
             common::radix4_first_pass_dif_compact_aosoa<is_forward>(
-                in, macro_workspace, state.cfft_size, w, state.macro_stages[0].tile_width, state.macro_w_tile.get());
+                in, macro_workspace, state.cfft_size, w, state.macro_stages[0].tile_width);
         } else {
             common::radix4_first_pass_dif_fused_aosoa<is_forward>(in, macro_workspace, state.cfft_size, w);
         }
@@ -501,8 +498,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             if constexpr (vector_bytes == 32) {
                 common::radix4_dif_compact_aosoa_depth_first(macro_workspace,
                                                              state.cfft_size, width, remaining_stages,
-                                                             w, state.macro_stages.data() + 1,
-                                                             state.macro_w_tile.get());
+                                                             w, state.macro_stages.data() + 1);
             } else {
                 common::radix4_dif_aosoa_depth_first(macro_workspace,
                                                      state.cfft_size, width, remaining_stages,
@@ -518,21 +514,25 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @tparam OutPtr
      * @param state
      * @param out
+     * @param scratch aligned scratch of at least state.scratch_size elements
      */
     template <bool is_forward, typename F, typename OutPtr>
-    HWY_INLINE void dispatch_hybrid_tail(const CFFTState<F>& state, OutPtr out) noexcept {
+    HWY_INLINE void dispatch_hybrid_tail(const CFFTState<F>& state, OutPtr out, F* HWY_RESTRICT scratch) noexcept {
         switch (state.micro_order) {
         case 8:
-            execute_hybrid_tail<8, is_forward>(state, out);
+            execute_hybrid_tail<8, is_forward>(state, out, scratch);
             return;
         case 9:
-            execute_hybrid_tail<9, is_forward>(state, out);
+            execute_hybrid_tail<9, is_forward>(state, out, scratch);
             return;
         case 10:
-            execute_hybrid_tail<10, is_forward>(state, out);
+            execute_hybrid_tail<10, is_forward>(state, out, scratch);
+            return;
+        case 11:
+            execute_hybrid_tail<11, is_forward>(state, out, scratch);
             return;
         default:
-            execute_hybrid_tail<0, is_forward>(state, out);
+            execute_hybrid_tail<0, is_forward>(state, out, scratch);
             return;
         }
     }
@@ -546,19 +546,20 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @param state
      * @param in
      * @param out
+     * @param scratch aligned scratch of at least state.scratch_size elements (may be null when state.scratch_size == 0)
      */
     template <bool is_forward, typename F, typename InPtr, typename OutPtr>
-    HWY_INLINE void execute_cfft(const CFFTState<F>& state, InPtr in, OutPtr out) noexcept {
+    HWY_INLINE void execute_cfft(const CFFTState<F>& state, InPtr in, OutPtr out, F* scratch) noexcept {
         // small FFT, dispatch to pure Stockham CFFT
         if (state.num_macro_stages == 0) {
-            execute_stockham_cfft<is_forward, F, InPtr, OutPtr>(in, out, state.workspace.get(),
+            execute_stockham_cfft<is_forward, F, InPtr, OutPtr>(in, out, scratch,
                                                                 state.micro_order, state.micro_stride,
                                                                 state.micro_stages,
                                                                 state.micro_w.get(), state.micro_w_strides);
             return;
         }
-        execute_hybrid_macro<is_forward>(state, in);
-        dispatch_hybrid_tail<is_forward>(state, out);
+        execute_hybrid_macro<is_forward>(state, in, scratch);
+        dispatch_hybrid_tail<is_forward>(state, out, scratch);
     }
 
     /**

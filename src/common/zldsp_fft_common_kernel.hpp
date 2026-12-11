@@ -155,7 +155,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @param w_i
      */
     template <bool is_forward, typename F, typename InPtr, typename OutPtr>
-    inline void execute_cfft_order_4(InPtr in, OutPtr out, const F* w_r, const F* w_i) noexcept {
+    inline void execute_cfft_order_4(InPtr in, OutPtr out, const F* HWY_RESTRICT w_r,
+                                     const F* HWY_RESTRICT w_i) noexcept {
         static constexpr hn::ScalableTag<F> d;
         static constexpr size_t lanes = hn::MaxLanes(d);
 
@@ -300,7 +301,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @param w_i
      */
     template <bool is_forward, typename F, typename InPtr, typename OutPtr>
-    inline void execute_cfft_order_5(InPtr in, OutPtr out, const F* w_r, const F* w_i) noexcept {
+    inline void execute_cfft_order_5(InPtr in, OutPtr out, const F* HWY_RESTRICT w_r,
+                                     const F* HWY_RESTRICT w_i) noexcept {
         static constexpr hn::ScalableTag<F> d;
         static constexpr size_t lanes = hn::MaxLanes(d);
         static constexpr size_t vector_bytes = d.MaxBytes();

@@ -5,7 +5,6 @@
 #define ZLDSP_FFT_COMMON_SYSTEM_HPP_
 #endif
 
-#include <algorithm>
 #include <bit>
 #include <cstddef>
 #include <utility>
@@ -71,7 +70,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
 #if defined(__APPLE__)
         size_t size = sizeof(l1d_size);
         sysctlbyname("hw.l1dcachesize", &l1d_size, &size, nullptr, 0);
-#elif defined(__linux__)
+#elif defined(__linux__) && defined(_SC_LEVEL1_DCACHE_SIZE)
         const long size = sysconf(_SC_LEVEL1_DCACHE_SIZE);
         if (size > 0) {
             l1d_size = static_cast<size_t>(size);
@@ -105,7 +104,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
 #if defined(__APPLE__)
         size_t size = sizeof(l2_size);
         sysctlbyname("hw.l2cachesize", &l2_size, &size, nullptr, 0);
-#elif defined(__linux__)
+#elif defined(__linux__) && defined(_SC_LEVEL2_CACHE_SIZE)
         const long size = sysconf(_SC_LEVEL2_CACHE_SIZE);
         if (size > 0) {
             l2_size = static_cast<size_t>(size);

@@ -161,7 +161,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @return AoS pointer wrapper
      */
     template <typename F>
-    [[nodiscard]] static AoSPtr<F> make_aos(std::complex<F>* ptr) noexcept {
+    [[nodiscard]] HWY_INLINE AoSPtr<F> make_aos(std::complex<F>* ptr) noexcept {
         return AoSPtr<F>{reinterpret_cast<F*>(ptr)};
     }
 
@@ -172,7 +172,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @return AoS pointer wrapper
      */
     template <typename F>
-    [[nodiscard]] static AoSPtr<const F> make_aos(const std::complex<F>* ptr) noexcept {
+    [[nodiscard]] HWY_INLINE AoSPtr<const F> make_aos(const std::complex<F>* ptr) noexcept {
         return AoSPtr<const F>{reinterpret_cast<const F*>(ptr)};
     }
 
@@ -183,7 +183,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @return SoA pointer wrapper
      */
     template <typename F>
-    [[nodiscard]] static SoAPtr<F> make_soa(std::array<F*, 2> ptr) noexcept {
+    [[nodiscard]] HWY_INLINE SoAPtr<F> make_soa(std::array<F*, 2> ptr) noexcept {
         return SoAPtr<F>{ptr[0], ptr[1]};
     }
 }

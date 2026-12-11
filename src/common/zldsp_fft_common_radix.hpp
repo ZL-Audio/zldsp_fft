@@ -8,7 +8,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
-#include <utility>
 
 #include <hwy/highway.h>
 
@@ -394,7 +393,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     }
 
     /**
-     * perform a Stockham DIT radix-4 pass and convert data from AoSoA to AoS/SoA
+     * perform a Stockham DIT radix-4 last pass and convert data from AoSoA to AoS/SoA
      * @tparam is_forward
      * @tparam F
      * @tparam Ptr
@@ -730,13 +729,10 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         const size_t in_offset6 = in_offset2 + in_offset4;
         const size_t in_offset7 = in_offset1 + in_offset6;
 
-        static constexpr F kInvSqrt2 = static_cast<F>(detail::twiddle::kInvSqrt2);
-        const auto inv_sqrt2 = hn::Set(d, kInvSqrt2);
-
         HWY_ASSUME(eighth_n >= lanes);
         HWY_ASSUME((eighth_n % lanes) == 0);
         if constexpr (vector_bytes == 32) {
-            for (size_t j = 0; j + lanes <= eighth_n; j += lanes) {
+            for (size_t j = 0; j < eighth_n; j += lanes) {
                 const Ptr in_shift = in.shift(Ptr::get_complex_offset(j));
                 auto load = [&](const size_t offset, auto& r, auto& i) HWY_ATTR {
                     load_complex<is_forward>(d, in_shift.shift(offset), r, i);
@@ -746,158 +742,132 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                                            in_offset1, in_offset2, in_offset3, in_offset4,
                                            in_offset5, in_offset6, in_offset7);
             }
-            return;
-        }
-        for (size_t j = 0; j + lanes <= eighth_n; j += lanes) {
-            const Ptr in_shift = in.shift(Ptr::get_complex_offset(j));
+        } else {
+            static constexpr F kInvSqrt2 = static_cast<F>(detail::twiddle::kInvSqrt2);
+            const auto inv_sqrt2 = hn::Set(d, kInvSqrt2);
+            for (size_t j = 0; j < eighth_n; j += lanes) {
+                const Ptr in_shift = in.shift(Ptr::get_complex_offset(j));
 
-            hn::Vec<decltype(d)> y00_r, y00_i, y02_r, y02_i, y01_r, y01_i, y03_r, y03_i;
-            {
-                hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
+                hn::Vec<decltype(d)> y00_r, y00_i, y02_r, y02_i, y01_r, y01_i, y03_r, y03_i;
+                {
+                    hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
 
-                load_complex<is_forward>(d, in_shift, a_r, a_i);
-                load_complex<is_forward>(d, in_shift.shift(in_offset4), b_r, b_i);
-                const auto t0_r = hn::Add(a_r, b_r), t0_i = hn::Add(a_i, b_i);
-                const auto t1_r = hn::Sub(a_r, b_r), t1_i = hn::Sub(a_i, b_i);
+                    load_complex<is_forward>(d, in_shift, a_r, a_i);
+                    load_complex<is_forward>(d, in_shift.shift(in_offset4), b_r, b_i);
+                    const auto t0_r = hn::Add(a_r, b_r), t0_i = hn::Add(a_i, b_i);
+                    const auto t1_r = hn::Sub(a_r, b_r), t1_i = hn::Sub(a_i, b_i);
 
-                load_complex<is_forward>(d, in_shift.shift(in_offset2), a_r, a_i);
-                load_complex<is_forward>(d, in_shift.shift(in_offset6), b_r, b_i);
-                const auto t2_r = hn::Add(a_r, b_r), t2_i = hn::Add(a_i, b_i);
-                const auto t3_r = hn::Sub(a_r, b_r), t3_i = hn::Sub(a_i, b_i);
+                    load_complex<is_forward>(d, in_shift.shift(in_offset2), a_r, a_i);
+                    load_complex<is_forward>(d, in_shift.shift(in_offset6), b_r, b_i);
+                    const auto t2_r = hn::Add(a_r, b_r), t2_i = hn::Add(a_i, b_i);
+                    const auto t3_r = hn::Sub(a_r, b_r), t3_i = hn::Sub(a_i, b_i);
 
-                y00_r = hn::Add(t0_r, t2_r);
-                y00_i = hn::Add(t0_i, t2_i);
-                y02_r = hn::Sub(t0_r, t2_r);
-                y02_i = hn::Sub(t0_i, t2_i);
-                y01_r = hn::Add(t1_r, t3_i);
-                y01_i = hn::Sub(t1_i, t3_r);
-                y03_r = hn::Sub(t1_r, t3_i);
-                y03_i = hn::Add(t1_i, t3_r);
-            }
+                    y00_r = hn::Add(t0_r, t2_r);
+                    y00_i = hn::Add(t0_i, t2_i);
+                    y02_r = hn::Sub(t0_r, t2_r);
+                    y02_i = hn::Sub(t0_i, t2_i);
+                    y01_r = hn::Add(t1_r, t3_i);
+                    y01_i = hn::Sub(t1_i, t3_r);
+                    y03_r = hn::Sub(t1_r, t3_i);
+                    y03_i = hn::Add(t1_i, t3_r);
+                }
 
-            hn::Vec<decltype(d)> y10_r, y10_i, y12_r, y12_i, y11_r, y11_i, y13_r, y13_i;
-            {
-                hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
+                hn::Vec<decltype(d)> y10_r, y10_i, y12_r, y12_i, y11_r, y11_i, y13_r, y13_i;
+                {
+                    hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
 
-                load_complex<is_forward>(d, in_shift.shift(in_offset1), a_r, a_i);
-                load_complex<is_forward>(d, in_shift.shift(in_offset5), b_r, b_i);
-                const auto u0_r = hn::Add(a_r, b_r), u0_i = hn::Add(a_i, b_i);
-                const auto u1_r = hn::Sub(a_r, b_r), u1_i = hn::Sub(a_i, b_i);
+                    load_complex<is_forward>(d, in_shift.shift(in_offset1), a_r, a_i);
+                    load_complex<is_forward>(d, in_shift.shift(in_offset5), b_r, b_i);
+                    const auto u0_r = hn::Add(a_r, b_r), u0_i = hn::Add(a_i, b_i);
+                    const auto u1_r = hn::Sub(a_r, b_r), u1_i = hn::Sub(a_i, b_i);
 
-                load_complex<is_forward>(d, in_shift.shift(in_offset3), a_r, a_i);
-                load_complex<is_forward>(d, in_shift.shift(in_offset7), b_r, b_i);
-                const auto u2_r = hn::Add(a_r, b_r), u2_i = hn::Add(a_i, b_i);
-                const auto u3_r = hn::Sub(a_r, b_r), u3_i = hn::Sub(a_i, b_i);
+                    load_complex<is_forward>(d, in_shift.shift(in_offset3), a_r, a_i);
+                    load_complex<is_forward>(d, in_shift.shift(in_offset7), b_r, b_i);
+                    const auto u2_r = hn::Add(a_r, b_r), u2_i = hn::Add(a_i, b_i);
+                    const auto u3_r = hn::Sub(a_r, b_r), u3_i = hn::Sub(a_i, b_i);
 
-                y10_r = hn::Add(u0_r, u2_r);
-                y10_i = hn::Add(u0_i, u2_i);
-                y12_r = hn::Sub(u0_r, u2_r);
-                y12_i = hn::Sub(u0_i, u2_i);
-                y11_r = hn::Add(u1_r, u3_i);
-                y11_i = hn::Sub(u1_i, u3_r);
-                y13_r = hn::Sub(u1_r, u3_i);
-                y13_i = hn::Add(u1_i, u3_r);
-            }
+                    y10_r = hn::Add(u0_r, u2_r);
+                    y10_i = hn::Add(u0_i, u2_i);
+                    y12_r = hn::Sub(u0_r, u2_r);
+                    y12_i = hn::Sub(u0_i, u2_i);
+                    y11_r = hn::Add(u1_r, u3_i);
+                    y11_i = hn::Sub(u1_i, u3_r);
+                    y13_r = hn::Sub(u1_r, u3_i);
+                    y13_i = hn::Add(u1_i, u3_r);
+                }
 
-            {
-                const auto v1_r = hn::Mul(hn::Add(y11_r, y11_i), inv_sqrt2);
-                const auto v1_i = hn::Mul(hn::Sub(y11_i, y11_r), inv_sqrt2);
-                y11_r = v1_r;
-                y11_i = v1_i;
+                {
+                    const auto v1_r = hn::Mul(hn::Add(y11_r, y11_i), inv_sqrt2);
+                    const auto v1_i = hn::Mul(hn::Sub(y11_i, y11_r), inv_sqrt2);
+                    y11_r = v1_r;
+                    y11_i = v1_i;
 
-                const auto v2_r = y12_i;
-                const auto v2_i = hn::Neg(y12_r);
-                y12_r = v2_r;
-                y12_i = v2_i;
+                    const auto v2_r = y12_i;
+                    const auto v2_i = hn::Neg(y12_r);
+                    y12_r = v2_r;
+                    y12_i = v2_i;
 
-                const auto v3_r = hn::Mul(hn::Sub(y13_i, y13_r), inv_sqrt2);
-                const auto v3_i = hn::Mul(hn::Neg(hn::Add(y13_r, y13_i)), inv_sqrt2);
-                y13_r = v3_r;
-                y13_i = v3_i;
-            }
+                    const auto v3_r = hn::Mul(hn::Sub(y13_i, y13_r), inv_sqrt2);
+                    const auto v3_i = hn::Mul(hn::Neg(hn::Add(y13_r, y13_i)), inv_sqrt2);
+                    y13_r = v3_r;
+                    y13_i = v3_i;
+                }
 
-            F* HWY_RESTRICT out_shift = out_aosoa + (j << 4);
-            {
-                const auto il_00 = hn::InterleaveLower(d, hn::Add(y00_r, y10_r), hn::Sub(y00_r, y10_r));
-                const auto il_01 = hn::InterleaveLower(d, hn::Add(y01_r, y11_r), hn::Sub(y01_r, y11_r));
-                const auto il_02 = hn::InterleaveLower(d, hn::Add(y02_r, y12_r), hn::Sub(y02_r, y12_r));
-                const auto il_03 = hn::InterleaveLower(d, hn::Add(y03_r, y13_r), hn::Sub(y03_r, y13_r));
+                F* HWY_RESTRICT out_shift = out_aosoa + (j << 4);
+                {
+                    const auto il_00 = hn::InterleaveLower(d, hn::Add(y00_r, y10_r), hn::Sub(y00_r, y10_r));
+                    const auto il_01 = hn::InterleaveLower(d, hn::Add(y01_r, y11_r), hn::Sub(y01_r, y11_r));
+                    const auto il_02 = hn::InterleaveLower(d, hn::Add(y02_r, y12_r), hn::Sub(y02_r, y12_r));
+                    const auto il_03 = hn::InterleaveLower(d, hn::Add(y03_r, y13_r), hn::Sub(y03_r, y13_r));
 
-                hn::Vec<decltype(d)> r0, r1, r2, r3;
-                transpose_4x4(d, il_00, il_01, il_02, il_03, r0, r1, r2, r3);
+                    hn::Vec<decltype(d)> r0, r1, r2, r3;
+                    transpose_4x4(d, il_00, il_01, il_02, il_03, r0, r1, r2, r3);
 
-                if constexpr (vector_bytes == 32) {
-                    hn::Store(r0, d, out_shift);
-                    hn::Store(r1, d, out_shift + 2 * lanes);
-                    hn::Store(r2, d, out_shift + 8 * lanes);
-                    hn::Store(r3, d, out_shift + 10 * lanes);
-                } else {
                     hn::Store(r0, d, out_shift);
                     hn::Store(r1, d, out_shift + 2 * lanes);
                     hn::Store(r2, d, out_shift + 4 * lanes);
                     hn::Store(r3, d, out_shift + 6 * lanes);
                 }
-            }
 
-            {
-                const auto iu_00 = hn::InterleaveUpper(d, hn::Add(y00_r, y10_r), hn::Sub(y00_r, y10_r));
-                const auto iu_01 = hn::InterleaveUpper(d, hn::Add(y01_r, y11_r), hn::Sub(y01_r, y11_r));
-                const auto iu_02 = hn::InterleaveUpper(d, hn::Add(y02_r, y12_r), hn::Sub(y02_r, y12_r));
-                const auto iu_03 = hn::InterleaveUpper(d, hn::Add(y03_r, y13_r), hn::Sub(y03_r, y13_r));
+                {
+                    const auto iu_00 = hn::InterleaveUpper(d, hn::Add(y00_r, y10_r), hn::Sub(y00_r, y10_r));
+                    const auto iu_01 = hn::InterleaveUpper(d, hn::Add(y01_r, y11_r), hn::Sub(y01_r, y11_r));
+                    const auto iu_02 = hn::InterleaveUpper(d, hn::Add(y02_r, y12_r), hn::Sub(y02_r, y12_r));
+                    const auto iu_03 = hn::InterleaveUpper(d, hn::Add(y03_r, y13_r), hn::Sub(y03_r, y13_r));
 
-                hn::Vec<decltype(d)> r0, r1, r2, r3;
-                transpose_4x4(d, iu_00, iu_01, iu_02, iu_03, r0, r1, r2, r3);
+                    hn::Vec<decltype(d)> r0, r1, r2, r3;
+                    transpose_4x4(d, iu_00, iu_01, iu_02, iu_03, r0, r1, r2, r3);
 
-                if constexpr (vector_bytes == 32) {
-                    hn::Store(r0, d, out_shift + 4 * lanes);
-                    hn::Store(r1, d, out_shift + 6 * lanes);
-                    hn::Store(r2, d, out_shift + 12 * lanes);
-                    hn::Store(r3, d, out_shift + 14 * lanes);
-                } else {
                     hn::Store(r0, d, out_shift + 8 * lanes);
                     hn::Store(r1, d, out_shift + 10 * lanes);
                     hn::Store(r2, d, out_shift + 12 * lanes);
                     hn::Store(r3, d, out_shift + 14 * lanes);
                 }
-            }
 
-            {
-                const auto il_00 = hn::InterleaveLower(d, hn::Add(y00_i, y10_i), hn::Sub(y00_i, y10_i));
-                const auto il_01 = hn::InterleaveLower(d, hn::Add(y01_i, y11_i), hn::Sub(y01_i, y11_i));
-                const auto il_02 = hn::InterleaveLower(d, hn::Add(y02_i, y12_i), hn::Sub(y02_i, y12_i));
-                const auto il_03 = hn::InterleaveLower(d, hn::Add(y03_i, y13_i), hn::Sub(y03_i, y13_i));
+                {
+                    const auto il_00 = hn::InterleaveLower(d, hn::Add(y00_i, y10_i), hn::Sub(y00_i, y10_i));
+                    const auto il_01 = hn::InterleaveLower(d, hn::Add(y01_i, y11_i), hn::Sub(y01_i, y11_i));
+                    const auto il_02 = hn::InterleaveLower(d, hn::Add(y02_i, y12_i), hn::Sub(y02_i, y12_i));
+                    const auto il_03 = hn::InterleaveLower(d, hn::Add(y03_i, y13_i), hn::Sub(y03_i, y13_i));
 
-                hn::Vec<decltype(d)> i0, i1, i2, i3;
-                transpose_4x4(d, il_00, il_01, il_02, il_03, i0, i1, i2, i3);
+                    hn::Vec<decltype(d)> i0, i1, i2, i3;
+                    transpose_4x4(d, il_00, il_01, il_02, il_03, i0, i1, i2, i3);
 
-                if constexpr (vector_bytes == 32) {
-                    hn::Store(i0, d, out_shift + lanes);
-                    hn::Store(i1, d, out_shift + 3 * lanes);
-                    hn::Store(i2, d, out_shift + 9 * lanes);
-                    hn::Store(i3, d, out_shift + 11 * lanes);
-                } else {
                     hn::Store(i0, d, out_shift + lanes);
                     hn::Store(i1, d, out_shift + 3 * lanes);
                     hn::Store(i2, d, out_shift + 5 * lanes);
                     hn::Store(i3, d, out_shift + 7 * lanes);
                 }
-            }
 
-            {
-                const auto iu_00 = hn::InterleaveUpper(d, hn::Add(y00_i, y10_i), hn::Sub(y00_i, y10_i));
-                const auto iu_01 = hn::InterleaveUpper(d, hn::Add(y01_i, y11_i), hn::Sub(y01_i, y11_i));
-                const auto iu_02 = hn::InterleaveUpper(d, hn::Add(y02_i, y12_i), hn::Sub(y02_i, y12_i));
-                const auto iu_03 = hn::InterleaveUpper(d, hn::Add(y03_i, y13_i), hn::Sub(y03_i, y13_i));
+                {
+                    const auto iu_00 = hn::InterleaveUpper(d, hn::Add(y00_i, y10_i), hn::Sub(y00_i, y10_i));
+                    const auto iu_01 = hn::InterleaveUpper(d, hn::Add(y01_i, y11_i), hn::Sub(y01_i, y11_i));
+                    const auto iu_02 = hn::InterleaveUpper(d, hn::Add(y02_i, y12_i), hn::Sub(y02_i, y12_i));
+                    const auto iu_03 = hn::InterleaveUpper(d, hn::Add(y03_i, y13_i), hn::Sub(y03_i, y13_i));
 
-                hn::Vec<decltype(d)> i0, i1, i2, i3;
-                transpose_4x4(d, iu_00, iu_01, iu_02, iu_03, i0, i1, i2, i3);
+                    hn::Vec<decltype(d)> i0, i1, i2, i3;
+                    transpose_4x4(d, iu_00, iu_01, iu_02, iu_03, i0, i1, i2, i3);
 
-                if constexpr (vector_bytes == 32) {
-                    hn::Store(i0, d, out_shift + 5 * lanes);
-                    hn::Store(i1, d, out_shift + 7 * lanes);
-                    hn::Store(i2, d, out_shift + 13 * lanes);
-                    hn::Store(i3, d, out_shift + 15 * lanes);
-                } else {
                     hn::Store(i0, d, out_shift + 9 * lanes);
                     hn::Store(i1, d, out_shift + 11 * lanes);
                     hn::Store(i2, d, out_shift + 13 * lanes);
@@ -908,20 +878,53 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     }
 
     /**
+     * load or reconstruct one arm's twiddle factor for a macro DIF butterfly
+     * @tparam reconstruct multiply coarse and fine twiddle factors in registers
+     * @tparam arm 1-based radix-4 arm index (1, 2, or 3)
+     * @tparam D
+     * @tparam F
+     * @param d
+     * @param w dense twiddles or SIMD-block fine factors
+     * @param coarse six scalar coarse factors for the tile, when reconstructing
+     * @param wr
+     * @param wi
+     */
+    template <bool reconstruct, size_t arm, typename D, typename F>
+    HWY_INLINE void load_macro_dif_twiddle(D d, const F* HWY_RESTRICT w, const F* HWY_RESTRICT coarse,
+                                           hn::Vec<D>& wr, hn::Vec<D>& wi) noexcept {
+        static constexpr size_t lanes = hn::MaxLanes(d);
+        static constexpr size_t component = 2 * (arm - 1);
+        const auto fr = hn::Load(d, w + component * lanes);
+        const auto fi = hn::Load(d, w + (component + 1) * lanes);
+        if constexpr (reconstruct) {
+            const auto cr = hn::Set(d, coarse[component]);
+            const auto ci = hn::Set(d, coarse[component + 1]);
+            wr = hn::NegMulAdd(fi, ci, hn::Mul(fr, cr));
+            wi = hn::MulAdd(fi, cr, hn::Mul(fr, ci));
+        } else {
+            wr = fr;
+            wi = fi;
+        }
+    }
+
+    /**
      * perform a subrange of a Cooley-Tukey DIF radix-4 first pass with the full node's arm spacing
      * @tparam is_forward
+     * @tparam reconstruct multiply coarse and fine twiddle factors in registers
      * @tparam F
      * @tparam Ptr
      * @param in
      * @param out_aosoa
      * @param n
      * @param count number of butterfly positions, starting at the shifted input/output pointers
-     * @param w
+     * @param w dense twiddles or the SIMD-block fine factors
+     * @param coarse six scalar coarse factors for the tile, when reconstructing
      */
-    template <bool is_forward, typename F, typename Ptr>
-    inline void radix4_first_pass_dif_fused_aosoa_range(Ptr in, F* HWY_RESTRICT out_aosoa,
-                                                        const size_t n, const size_t count,
-                                                        const F* HWY_RESTRICT w) noexcept {
+    template <bool is_forward, bool reconstruct = false, typename F, typename Ptr>
+    HWY_INLINE void radix4_first_pass_dif_fused_aosoa_range(Ptr in, F* HWY_RESTRICT out_aosoa,
+                                                            const size_t n, const size_t count,
+                                                            const F* HWY_RESTRICT w,
+                                                            const F* HWY_RESTRICT coarse = nullptr) noexcept {
         static constexpr hn::ScalableTag<F> d;
         static constexpr size_t lanes = hn::MaxLanes(d);
 
@@ -956,9 +959,10 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             hn::Vec<decltype(d)> r1, i1, r3, i3;
             load_complex<is_forward>(d, in_shift.shift(in_offset1), r1, i1);
             load_complex<is_forward>(d, in_shift.shift(in_offset3), r3, i3);
+            // finish one component's sum and difference together to shorten input lifetimes
             const auto t2_r = hn::Add(r1, r3);
-            const auto t2_i = hn::Add(i1, i3);
             const auto t3_r = hn::Sub(r1, r3);
+            const auto t2_i = hn::Add(i1, i3);
             const auto t3_i = hn::Sub(i1, i3);
             {
                 const auto y0_r = hn::Add(t0_r, t2_r);
@@ -969,8 +973,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             {
                 const auto y2_r = hn::Sub(t0_r, t2_r);
                 const auto y2_i = hn::Sub(t0_i, t2_i);
-                const auto w2_r = hn::Load(d, w_shift + lanes * 2);
-                const auto w2_i = hn::Load(d, w_shift + lanes * 3);
+                hn::Vec<decltype(d)> w2_r, w2_i;
+                load_macro_dif_twiddle<reconstruct, 2>(d, w_shift, coarse, w2_r, w2_i);
                 const auto out2_r = hn::NegMulAdd(y2_i, w2_i, hn::Mul(y2_r, w2_r));
                 const auto out2_i = hn::MulAdd(y2_i, w2_r, hn::Mul(y2_r, w2_i));
 
@@ -980,8 +984,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             {
                 const auto y1_r = hn::Add(t1_r, t3_i);
                 const auto y1_i = hn::Sub(t1_i, t3_r);
-                const auto w1_r = hn::Load(d, w_shift);
-                const auto w1_i = hn::Load(d, w_shift + lanes);
+                hn::Vec<decltype(d)> w1_r, w1_i;
+                load_macro_dif_twiddle<reconstruct, 1>(d, w_shift, coarse, w1_r, w1_i);
                 const auto out1_r = hn::NegMulAdd(y1_i, w1_i, hn::Mul(y1_r, w1_r));
                 const auto out1_i = hn::MulAdd(y1_i, w1_r, hn::Mul(y1_r, w1_i));
 
@@ -991,8 +995,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             {
                 const auto y3_r = hn::Sub(t1_r, t3_i);
                 const auto y3_i = hn::Add(t1_i, t3_r);
-                const auto w3_r = hn::Load(d, w_shift + lanes * 4);
-                const auto w3_i = hn::Load(d, w_shift + lanes * 5);
+                hn::Vec<decltype(d)> w3_r, w3_i;
+                load_macro_dif_twiddle<reconstruct, 3>(d, w_shift, coarse, w3_r, w3_i);
                 const auto out3_r = hn::NegMulAdd(y3_i, w3_i, hn::Mul(y3_r, w3_r));
                 const auto out3_i = hn::MulAdd(y3_i, w3_r, hn::Mul(y3_r, w3_i));
 
@@ -1004,15 +1008,18 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
 
     /**
      * perform a subrange of a Cooley-Tukey DIF radix-4 block with the full node's arm spacing
+     * @tparam reconstruct multiply coarse and fine twiddle factors in registers
      * @tparam F
      * @param workspace
      * @param width
      * @param count number of butterfly positions, starting at the shifted workspace pointer
-     * @param w
+     * @param w dense twiddles or the SIMD-block fine factors
+     * @param coarse six scalar coarse factors for the tile, when reconstructing
      */
-    template <typename F>
+    template <bool reconstruct = false, typename F>
     HWY_INLINE void radix4_dif_aosoa_block_range(F* HWY_RESTRICT workspace, const size_t width,
-                                                 const size_t count, const F* HWY_RESTRICT w) noexcept {
+                                                 const size_t count, const F* HWY_RESTRICT w,
+                                                 const F* HWY_RESTRICT coarse = nullptr) noexcept {
         static constexpr hn::ScalableTag<F> d;
         static constexpr size_t lanes = hn::MaxLanes(d);
 
@@ -1058,8 +1065,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             {
                 const auto y2_r = hn::Sub(t0_r, t2_r);
                 const auto y2_i = hn::Sub(t0_i, t2_i);
-                const auto w2_r = hn::Load(d, w_shift + lanes * 2);
-                const auto w2_i = hn::Load(d, w_shift + lanes * 3);
+                hn::Vec<decltype(d)> w2_r, w2_i;
+                load_macro_dif_twiddle<reconstruct, 2>(d, w_shift, coarse, w2_r, w2_i);
                 const auto out2_r = hn::NegMulAdd(y2_i, w2_i, hn::Mul(y2_r, w2_r));
                 const auto out2_i = hn::MulAdd(y2_i, w2_r, hn::Mul(y2_r, w2_i));
 
@@ -1069,8 +1076,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             {
                 const auto y1_r = hn::Add(t1_r, t3_i);
                 const auto y1_i = hn::Sub(t1_i, t3_r);
-                const auto w1_r = hn::Load(d, w_shift);
-                const auto w1_i = hn::Load(d, w_shift + lanes);
+                hn::Vec<decltype(d)> w1_r, w1_i;
+                load_macro_dif_twiddle<reconstruct, 1>(d, w_shift, coarse, w1_r, w1_i);
                 const auto out1_r = hn::NegMulAdd(y1_i, w1_i, hn::Mul(y1_r, w1_r));
                 const auto out1_i = hn::MulAdd(y1_i, w1_r, hn::Mul(y1_r, w1_i));
 
@@ -1080,8 +1087,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             {
                 const auto y3_r = hn::Sub(t1_r, t3_i);
                 const auto y3_i = hn::Add(t1_i, t3_r);
-                const auto w3_r = hn::Load(d, w_shift + lanes * 4);
-                const auto w3_i = hn::Load(d, w_shift + lanes * 5);
+                hn::Vec<decltype(d)> w3_r, w3_i;
+                load_macro_dif_twiddle<reconstruct, 3>(d, w_shift, coarse, w3_r, w3_i);
                 const auto out3_r = hn::NegMulAdd(y3_i, w3_i, hn::Mul(y3_r, w3_r));
                 const auto out3_i = hn::MulAdd(y3_i, w3_r, hn::Mul(y3_r, w3_i));
 
@@ -1122,37 +1129,6 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     }
 
     /**
-     * reconstruct one macro twiddle tile before entering the radix-4 butterfly
-     * @tparam F
-     * @param w
-     * @param tile_width
-     * @param tile_index
-     * @param tile
-     */
-    template <typename F>
-    HWY_NOINLINE void reconstruct_macro_twiddle_tile(const F* HWY_RESTRICT w, const size_t tile_width,
-                                                     const size_t tile_index, F* HWY_RESTRICT tile) noexcept {
-        static constexpr hn::ScalableTag<F> d;
-        static constexpr size_t lanes = hn::MaxLanes(d);
-        const F* coarse = w + 6 * tile_width + 6 * tile_index;
-        HWY_UNROLL(1)
-        for (size_t r = 0; r < tile_width; r += lanes) {
-            HWY_UNROLL(3)
-            for (size_t m = 0; m < 3; ++m) {
-                const auto cr = hn::Set(d, coarse[2 * m]);
-                const auto ci = hn::Set(d, coarse[2 * m + 1]);
-                const size_t offset = 6 * r + 2 * m * lanes;
-                const auto fr = hn::Load(d, w + offset);
-                const auto fi = hn::Load(d, w + offset + lanes);
-                const auto wr = hn::NegMulAdd(fi, ci, hn::Mul(fr, cr));
-                const auto wi = hn::MulAdd(fi, cr, hn::Mul(fr, ci));
-                hn::Store(wr, d, tile + offset);
-                hn::Store(wi, d, tile + offset + lanes);
-            }
-        }
-    }
-
-    /**
      * perform a Cooley-Tukey DIF radix-4 first pass with compact twiddles
      * @tparam is_forward
      * @tparam F
@@ -1162,18 +1138,19 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @param n
      * @param w
      * @param tile_width
-     * @param tile
      */
     template <bool is_forward, typename F, typename Ptr>
     inline void radix4_first_pass_dif_compact_aosoa(Ptr in, F* HWY_RESTRICT out_aosoa,
                                                     const size_t n, const F* HWY_RESTRICT w,
-                                                    const size_t tile_width, F* HWY_RESTRICT tile) noexcept {
+                                                    const size_t tile_width) noexcept {
+        out_aosoa = static_cast<F*>(HWY_ASSUME_ALIGNED(out_aosoa, HWY_ALIGNMENT));
         const size_t width = n >> 2;
+        // the first tile's coarse factors are unity
         radix4_first_pass_dif_fused_aosoa_range<is_forward>(in, out_aosoa, n, tile_width, w);
-        for (size_t begin = tile_width, tile_index = 1; begin < width; begin += tile_width, ++tile_index) {
-            reconstruct_macro_twiddle_tile(w, tile_width, tile_index, tile);
-            radix4_first_pass_dif_fused_aosoa_range<is_forward>(
-                in.shift(Ptr::get_complex_offset(begin)), out_aosoa + 2 * begin, n, tile_width, tile);
+        const F* HWY_RESTRICT coarse = w + 6 * (tile_width + 1);
+        for (size_t begin = tile_width; begin < width; begin += tile_width, coarse += 6) {
+            radix4_first_pass_dif_fused_aosoa_range<is_forward, true>(
+                in.shift(Ptr::get_complex_offset(begin)), out_aosoa + 2 * begin, n, tile_width, w, coarse);
         }
     }
 
@@ -1208,6 +1185,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     inline void radix4_dif_aosoa_depth_first(F* HWY_RESTRICT workspace, const size_t n, const size_t width,
                                              const size_t num_stages, const F* HWY_RESTRICT w,
                                              const MacroTwiddleStage* HWY_RESTRICT stages) noexcept {
+        workspace = static_cast<F*>(HWY_ASSUME_ALIGNED(workspace, HWY_ALIGNMENT));
         if (num_stages == 1) {
             radix4_dif_aosoa_inplace(workspace, n, width, w);
             return;
@@ -1239,13 +1217,12 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @param num_stages
      * @param w
      * @param stages
-     * @param tile
      */
     template <typename F>
     inline void radix4_dif_compact_aosoa_depth_first(F* HWY_RESTRICT workspace, const size_t n, const size_t width,
                                                      const size_t num_stages, const F* HWY_RESTRICT w,
-                                                     const MacroTwiddleStage* HWY_RESTRICT stages,
-                                                     F* HWY_RESTRICT tile) noexcept {
+                                                     const MacroTwiddleStage* HWY_RESTRICT stages) noexcept {
+        workspace = static_cast<F*>(HWY_ASSUME_ALIGNED(workspace, HWY_ALIGNMENT));
         const size_t tile_width = stages[0].tile_width;
         if (tile_width == 0) {
             // use dense traversal for this stage and all smaller descendants
@@ -1254,16 +1231,15 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         }
         const size_t sub_n = width << 2;
         for (size_t block = 0; block < n; block += sub_n) {
-            F* block_workspace = workspace + 2 * block;
+            F* HWY_RESTRICT block_workspace = workspace + (block << 1);
             radix4_dif_aosoa_block_range(block_workspace, width, tile_width, w);
-            for (size_t begin = tile_width, tile_index = 1; begin < width; begin += tile_width, ++tile_index) {
-                reconstruct_macro_twiddle_tile(w, tile_width, tile_index, tile);
-                radix4_dif_aosoa_block_range(block_workspace + 2 * begin, width, tile_width, tile);
+            const F* HWY_RESTRICT coarse = w + 6 * (tile_width + 1);
+            for (size_t begin = tile_width; begin < width; begin += tile_width, coarse += 6) {
+                radix4_dif_aosoa_block_range<true>(block_workspace + 2 * begin, width, tile_width, w, coarse);
             }
-            // finish the entire parent before descendants reuse the tile
             if (num_stages > 1) {
                 radix4_dif_compact_aosoa_depth_first(block_workspace, sub_n, width >> 2, num_stages - 1,
-                                                     w + stages[0].w_stride, stages + 1, tile);
+                                                     w + stages[0].w_stride, stages + 1);
             }
         }
     }
@@ -1358,6 +1334,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     template <typename F>
     inline void radix8_first_pass_aosoa(const F* HWY_RESTRICT in_aosoa, F* HWY_RESTRICT out_aosoa,
                                         const size_t n) noexcept {
+        in_aosoa = static_cast<const F*>(HWY_ASSUME_ALIGNED(in_aosoa, HWY_ALIGNMENT));
         out_aosoa = static_cast<F*>(HWY_ASSUME_ALIGNED(out_aosoa, HWY_ALIGNMENT));
 
         static constexpr hn::ScalableTag<F> d;
@@ -1374,13 +1351,10 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         const size_t in_offset6 = in_offset2 + in_offset4;
         const size_t in_offset7 = in_offset1 + in_offset6;
 
-        static constexpr F kInvSqrt2 = static_cast<F>(detail::twiddle::kInvSqrt2);
-        const auto inv_sqrt2 = hn::Set(d, kInvSqrt2);
-
         HWY_ASSUME(eighth_n >= lanes);
         HWY_ASSUME((eighth_n % lanes) == 0);
         if constexpr (vector_bytes == 32) {
-            for (size_t j = 0; j + lanes <= eighth_n; j += lanes) {
+            for (size_t j = 0; j < eighth_n; j += lanes) {
                 const F* HWY_RESTRICT in_shift = in_aosoa + (j << 1);
                 auto load = [&](const size_t offset, auto& r, auto& i) HWY_ATTR {
                     r = hn::Load(d, in_shift + offset);
@@ -1391,161 +1365,135 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                                            in_offset1, in_offset2, in_offset3, in_offset4,
                                            in_offset5, in_offset6, in_offset7);
             }
-            return;
-        }
-        for (size_t j = 0; j + lanes <= eighth_n; j += lanes) {
-            const F* HWY_RESTRICT in_shift = in_aosoa + (j << 1);
+        } else {
+            static constexpr F kInvSqrt2 = static_cast<F>(detail::twiddle::kInvSqrt2);
+            const auto inv_sqrt2 = hn::Set(d, kInvSqrt2);
+            for (size_t j = 0; j < eighth_n; j += lanes) {
+                const F* HWY_RESTRICT in_shift = in_aosoa + (j << 1);
 
-            hn::Vec<decltype(d)> y00_r, y00_i, y02_r, y02_i, y01_r, y01_i, y03_r, y03_i;
-            {
-                hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
+                hn::Vec<decltype(d)> y00_r, y00_i, y02_r, y02_i, y01_r, y01_i, y03_r, y03_i;
+                {
+                    hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
 
-                a_r = hn::Load(d, in_shift);
-                a_i = hn::Load(d, in_shift + lanes);
-                b_r = hn::Load(d, in_shift + in_offset4);
-                b_i = hn::Load(d, in_shift + in_offset4 + lanes);
-                const auto t0_r = hn::Add(a_r, b_r), t0_i = hn::Add(a_i, b_i);
-                const auto t1_r = hn::Sub(a_r, b_r), t1_i = hn::Sub(a_i, b_i);
+                    a_r = hn::Load(d, in_shift);
+                    a_i = hn::Load(d, in_shift + lanes);
+                    b_r = hn::Load(d, in_shift + in_offset4);
+                    b_i = hn::Load(d, in_shift + in_offset4 + lanes);
+                    const auto t0_r = hn::Add(a_r, b_r), t0_i = hn::Add(a_i, b_i);
+                    const auto t1_r = hn::Sub(a_r, b_r), t1_i = hn::Sub(a_i, b_i);
 
-                a_r = hn::Load(d, in_shift + in_offset2);
-                a_i = hn::Load(d, in_shift + in_offset2 + lanes);
-                b_r = hn::Load(d, in_shift + in_offset6);
-                b_i = hn::Load(d, in_shift + in_offset6 + lanes);
-                const auto t2_r = hn::Add(a_r, b_r), t2_i = hn::Add(a_i, b_i);
-                const auto t3_r = hn::Sub(a_r, b_r), t3_i = hn::Sub(a_i, b_i);
+                    a_r = hn::Load(d, in_shift + in_offset2);
+                    a_i = hn::Load(d, in_shift + in_offset2 + lanes);
+                    b_r = hn::Load(d, in_shift + in_offset6);
+                    b_i = hn::Load(d, in_shift + in_offset6 + lanes);
+                    const auto t2_r = hn::Add(a_r, b_r), t2_i = hn::Add(a_i, b_i);
+                    const auto t3_r = hn::Sub(a_r, b_r), t3_i = hn::Sub(a_i, b_i);
 
-                y00_r = hn::Add(t0_r, t2_r);
-                y00_i = hn::Add(t0_i, t2_i);
-                y02_r = hn::Sub(t0_r, t2_r);
-                y02_i = hn::Sub(t0_i, t2_i);
-                y01_r = hn::Add(t1_r, t3_i);
-                y01_i = hn::Sub(t1_i, t3_r);
-                y03_r = hn::Sub(t1_r, t3_i);
-                y03_i = hn::Add(t1_i, t3_r);
-            }
+                    y00_r = hn::Add(t0_r, t2_r);
+                    y00_i = hn::Add(t0_i, t2_i);
+                    y02_r = hn::Sub(t0_r, t2_r);
+                    y02_i = hn::Sub(t0_i, t2_i);
+                    y01_r = hn::Add(t1_r, t3_i);
+                    y01_i = hn::Sub(t1_i, t3_r);
+                    y03_r = hn::Sub(t1_r, t3_i);
+                    y03_i = hn::Add(t1_i, t3_r);
+                }
 
-            hn::Vec<decltype(d)> y10_r, y10_i, y12_r, y12_i, y11_r, y11_i, y13_r, y13_i;
-            {
-                hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
+                hn::Vec<decltype(d)> y10_r, y10_i, y12_r, y12_i, y11_r, y11_i, y13_r, y13_i;
+                {
+                    hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
 
-                a_r = hn::Load(d, in_shift + in_offset1);
-                a_i = hn::Load(d, in_shift + in_offset1 + lanes);
-                b_r = hn::Load(d, in_shift + in_offset5);
-                b_i = hn::Load(d, in_shift + in_offset5 + lanes);
-                const auto u0_r = hn::Add(a_r, b_r), u0_i = hn::Add(a_i, b_i);
-                const auto u1_r = hn::Sub(a_r, b_r), u1_i = hn::Sub(a_i, b_i);
+                    a_r = hn::Load(d, in_shift + in_offset1);
+                    a_i = hn::Load(d, in_shift + in_offset1 + lanes);
+                    b_r = hn::Load(d, in_shift + in_offset5);
+                    b_i = hn::Load(d, in_shift + in_offset5 + lanes);
+                    const auto u0_r = hn::Add(a_r, b_r), u0_i = hn::Add(a_i, b_i);
+                    const auto u1_r = hn::Sub(a_r, b_r), u1_i = hn::Sub(a_i, b_i);
 
-                a_r = hn::Load(d, in_shift + in_offset3);
-                a_i = hn::Load(d, in_shift + in_offset3 + lanes);
-                b_r = hn::Load(d, in_shift + in_offset7);
-                b_i = hn::Load(d, in_shift + in_offset7 + lanes);
-                const auto u2_r = hn::Add(a_r, b_r), u2_i = hn::Add(a_i, b_i);
-                const auto u3_r = hn::Sub(a_r, b_r), u3_i = hn::Sub(a_i, b_i);
+                    a_r = hn::Load(d, in_shift + in_offset3);
+                    a_i = hn::Load(d, in_shift + in_offset3 + lanes);
+                    b_r = hn::Load(d, in_shift + in_offset7);
+                    b_i = hn::Load(d, in_shift + in_offset7 + lanes);
+                    const auto u2_r = hn::Add(a_r, b_r), u2_i = hn::Add(a_i, b_i);
+                    const auto u3_r = hn::Sub(a_r, b_r), u3_i = hn::Sub(a_i, b_i);
 
-                y10_r = hn::Add(u0_r, u2_r);
-                y10_i = hn::Add(u0_i, u2_i);
-                y12_r = hn::Sub(u0_r, u2_r);
-                y12_i = hn::Sub(u0_i, u2_i);
-                y11_r = hn::Add(u1_r, u3_i);
-                y11_i = hn::Sub(u1_i, u3_r);
-                y13_r = hn::Sub(u1_r, u3_i);
-                y13_i = hn::Add(u1_i, u3_r);
-            }
-            {
-                const auto v1_r = hn::Mul(hn::Add(y11_r, y11_i), inv_sqrt2);
-                const auto v1_i = hn::Mul(hn::Sub(y11_i, y11_r), inv_sqrt2);
-                y11_r = v1_r;
-                y11_i = v1_i;
+                    y10_r = hn::Add(u0_r, u2_r);
+                    y10_i = hn::Add(u0_i, u2_i);
+                    y12_r = hn::Sub(u0_r, u2_r);
+                    y12_i = hn::Sub(u0_i, u2_i);
+                    y11_r = hn::Add(u1_r, u3_i);
+                    y11_i = hn::Sub(u1_i, u3_r);
+                    y13_r = hn::Sub(u1_r, u3_i);
+                    y13_i = hn::Add(u1_i, u3_r);
+                }
+                {
+                    const auto v1_r = hn::Mul(hn::Add(y11_r, y11_i), inv_sqrt2);
+                    const auto v1_i = hn::Mul(hn::Sub(y11_i, y11_r), inv_sqrt2);
+                    y11_r = v1_r;
+                    y11_i = v1_i;
 
-                const auto v2_r = y12_i;
-                const auto v2_i = hn::Neg(y12_r);
-                y12_r = v2_r;
-                y12_i = v2_i;
+                    const auto v2_r = y12_i;
+                    const auto v2_i = hn::Neg(y12_r);
+                    y12_r = v2_r;
+                    y12_i = v2_i;
 
-                const auto v3_r = hn::Mul(hn::Sub(y13_i, y13_r), inv_sqrt2);
-                const auto v3_i = hn::Mul(hn::Neg(hn::Add(y13_r, y13_i)), inv_sqrt2);
-                y13_r = v3_r;
-                y13_i = v3_i;
-            }
-            F* HWY_RESTRICT out_shift = out_aosoa + (j << 4);
-            {
-                const auto il_00 = hn::InterleaveLower(d, hn::Add(y00_r, y10_r), hn::Sub(y00_r, y10_r));
-                const auto il_01 = hn::InterleaveLower(d, hn::Add(y01_r, y11_r), hn::Sub(y01_r, y11_r));
-                const auto il_02 = hn::InterleaveLower(d, hn::Add(y02_r, y12_r), hn::Sub(y02_r, y12_r));
-                const auto il_03 = hn::InterleaveLower(d, hn::Add(y03_r, y13_r), hn::Sub(y03_r, y13_r));
+                    const auto v3_r = hn::Mul(hn::Sub(y13_i, y13_r), inv_sqrt2);
+                    const auto v3_i = hn::Mul(hn::Neg(hn::Add(y13_r, y13_i)), inv_sqrt2);
+                    y13_r = v3_r;
+                    y13_i = v3_i;
+                }
+                F* HWY_RESTRICT out_shift = out_aosoa + (j << 4);
+                {
+                    const auto il_00 = hn::InterleaveLower(d, hn::Add(y00_r, y10_r), hn::Sub(y00_r, y10_r));
+                    const auto il_01 = hn::InterleaveLower(d, hn::Add(y01_r, y11_r), hn::Sub(y01_r, y11_r));
+                    const auto il_02 = hn::InterleaveLower(d, hn::Add(y02_r, y12_r), hn::Sub(y02_r, y12_r));
+                    const auto il_03 = hn::InterleaveLower(d, hn::Add(y03_r, y13_r), hn::Sub(y03_r, y13_r));
 
-                hn::Vec<decltype(d)> r0, r1, r2, r3;
-                transpose_4x4(d, il_00, il_01, il_02, il_03, r0, r1, r2, r3);
+                    hn::Vec<decltype(d)> r0, r1, r2, r3;
+                    transpose_4x4(d, il_00, il_01, il_02, il_03, r0, r1, r2, r3);
 
-                if constexpr (vector_bytes == 32) {
-                    hn::Store(r0, d, out_shift);
-                    hn::Store(r1, d, out_shift + 2 * lanes);
-                    hn::Store(r2, d, out_shift + 8 * lanes);
-                    hn::Store(r3, d, out_shift + 10 * lanes);
-                } else {
                     hn::Store(r0, d, out_shift);
                     hn::Store(r1, d, out_shift + 2 * lanes);
                     hn::Store(r2, d, out_shift + 4 * lanes);
                     hn::Store(r3, d, out_shift + 6 * lanes);
                 }
-            }
-            {
-                const auto iu_00 = hn::InterleaveUpper(d, hn::Add(y00_r, y10_r), hn::Sub(y00_r, y10_r));
-                const auto iu_01 = hn::InterleaveUpper(d, hn::Add(y01_r, y11_r), hn::Sub(y01_r, y11_r));
-                const auto iu_02 = hn::InterleaveUpper(d, hn::Add(y02_r, y12_r), hn::Sub(y02_r, y12_r));
-                const auto iu_03 = hn::InterleaveUpper(d, hn::Add(y03_r, y13_r), hn::Sub(y03_r, y13_r));
+                {
+                    const auto iu_00 = hn::InterleaveUpper(d, hn::Add(y00_r, y10_r), hn::Sub(y00_r, y10_r));
+                    const auto iu_01 = hn::InterleaveUpper(d, hn::Add(y01_r, y11_r), hn::Sub(y01_r, y11_r));
+                    const auto iu_02 = hn::InterleaveUpper(d, hn::Add(y02_r, y12_r), hn::Sub(y02_r, y12_r));
+                    const auto iu_03 = hn::InterleaveUpper(d, hn::Add(y03_r, y13_r), hn::Sub(y03_r, y13_r));
 
-                hn::Vec<decltype(d)> r0, r1, r2, r3;
-                transpose_4x4(d, iu_00, iu_01, iu_02, iu_03, r0, r1, r2, r3);
+                    hn::Vec<decltype(d)> r0, r1, r2, r3;
+                    transpose_4x4(d, iu_00, iu_01, iu_02, iu_03, r0, r1, r2, r3);
 
-                if constexpr (vector_bytes == 32) {
-                    hn::Store(r0, d, out_shift + 4 * lanes);
-                    hn::Store(r1, d, out_shift + 6 * lanes);
-                    hn::Store(r2, d, out_shift + 12 * lanes);
-                    hn::Store(r3, d, out_shift + 14 * lanes);
-                } else {
                     hn::Store(r0, d, out_shift + 8 * lanes);
                     hn::Store(r1, d, out_shift + 10 * lanes);
                     hn::Store(r2, d, out_shift + 12 * lanes);
                     hn::Store(r3, d, out_shift + 14 * lanes);
                 }
-            }
-            {
-                const auto il_00 = hn::InterleaveLower(d, hn::Add(y00_i, y10_i), hn::Sub(y00_i, y10_i));
-                const auto il_01 = hn::InterleaveLower(d, hn::Add(y01_i, y11_i), hn::Sub(y01_i, y11_i));
-                const auto il_02 = hn::InterleaveLower(d, hn::Add(y02_i, y12_i), hn::Sub(y02_i, y12_i));
-                const auto il_03 = hn::InterleaveLower(d, hn::Add(y03_i, y13_i), hn::Sub(y03_i, y13_i));
+                {
+                    const auto il_00 = hn::InterleaveLower(d, hn::Add(y00_i, y10_i), hn::Sub(y00_i, y10_i));
+                    const auto il_01 = hn::InterleaveLower(d, hn::Add(y01_i, y11_i), hn::Sub(y01_i, y11_i));
+                    const auto il_02 = hn::InterleaveLower(d, hn::Add(y02_i, y12_i), hn::Sub(y02_i, y12_i));
+                    const auto il_03 = hn::InterleaveLower(d, hn::Add(y03_i, y13_i), hn::Sub(y03_i, y13_i));
 
-                hn::Vec<decltype(d)> i0, i1, i2, i3;
-                transpose_4x4(d, il_00, il_01, il_02, il_03, i0, i1, i2, i3);
+                    hn::Vec<decltype(d)> i0, i1, i2, i3;
+                    transpose_4x4(d, il_00, il_01, il_02, il_03, i0, i1, i2, i3);
 
-                if constexpr (vector_bytes == 32) {
-                    hn::Store(i0, d, out_shift + lanes);
-                    hn::Store(i1, d, out_shift + 3 * lanes);
-                    hn::Store(i2, d, out_shift + 9 * lanes);
-                    hn::Store(i3, d, out_shift + 11 * lanes);
-                } else {
                     hn::Store(i0, d, out_shift + lanes);
                     hn::Store(i1, d, out_shift + 3 * lanes);
                     hn::Store(i2, d, out_shift + 5 * lanes);
                     hn::Store(i3, d, out_shift + 7 * lanes);
                 }
-            }
-            {
-                const auto iu_00 = hn::InterleaveUpper(d, hn::Add(y00_i, y10_i), hn::Sub(y00_i, y10_i));
-                const auto iu_01 = hn::InterleaveUpper(d, hn::Add(y01_i, y11_i), hn::Sub(y01_i, y11_i));
-                const auto iu_02 = hn::InterleaveUpper(d, hn::Add(y02_i, y12_i), hn::Sub(y02_i, y12_i));
-                const auto iu_03 = hn::InterleaveUpper(d, hn::Add(y03_i, y13_i), hn::Sub(y03_i, y13_i));
+                {
+                    const auto iu_00 = hn::InterleaveUpper(d, hn::Add(y00_i, y10_i), hn::Sub(y00_i, y10_i));
+                    const auto iu_01 = hn::InterleaveUpper(d, hn::Add(y01_i, y11_i), hn::Sub(y01_i, y11_i));
+                    const auto iu_02 = hn::InterleaveUpper(d, hn::Add(y02_i, y12_i), hn::Sub(y02_i, y12_i));
+                    const auto iu_03 = hn::InterleaveUpper(d, hn::Add(y03_i, y13_i), hn::Sub(y03_i, y13_i));
 
-                hn::Vec<decltype(d)> i0, i1, i2, i3;
-                transpose_4x4(d, iu_00, iu_01, iu_02, iu_03, i0, i1, i2, i3);
+                    hn::Vec<decltype(d)> i0, i1, i2, i3;
+                    transpose_4x4(d, iu_00, iu_01, iu_02, iu_03, i0, i1, i2, i3);
 
-                if constexpr (vector_bytes == 32) {
-                    hn::Store(i0, d, out_shift + 5 * lanes);
-                    hn::Store(i1, d, out_shift + 7 * lanes);
-                    hn::Store(i2, d, out_shift + 13 * lanes);
-                    hn::Store(i3, d, out_shift + 15 * lanes);
-                } else {
                     hn::Store(i0, d, out_shift + 9 * lanes);
                     hn::Store(i1, d, out_shift + 11 * lanes);
                     hn::Store(i2, d, out_shift + 13 * lanes);

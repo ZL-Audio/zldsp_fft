@@ -48,14 +48,24 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      */
     template <typename F>
     [[nodiscard]] inline size_t get_macro_twiddle_tile_width() {
-        // budget half of L1 for the fine factors and reconstruction tile
+        // budget a quarter of L1 for the fine factors
         const size_t max_tile_width = get_l1d_cache_size() / (24 * sizeof(F));
         static constexpr size_t lanes = hn::MaxLanes(hn::ScalableTag<F>());
         return std::max(lanes, std::min<size_t>(256, std::bit_floor(max_tile_width)));
     }
 
+    /**
+     * allocate aligned storage for count elements, or nullptr when count is zero
+     * @tparam T
+     * @param count
+     * @return aligned unique pointer
+     */
     template <typename T>
     [[nodiscard]] inline hwy::AlignedFreeUniquePtr<T[]> allocate_aligned(const size_t count) {
+        // Highway aborts on an empty allocation
+        if (count == 0) {
+            return nullptr;
+        }
         auto ptr = hwy::AllocateAligned<T>(count);
         if (!ptr) {
             throw std::bad_alloc{};
@@ -63,27 +73,48 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         return ptr;
     }
 
+    /**
+     * byte alignment of caller-provided scratch: the Highway alignment the kernels assume on every buffer
+     */
+    inline constexpr size_t kScratchAlignment = HWY_ALIGNMENT;
+
+    /**
+     * round a scratch element count up to the scratch alignment
+     * @tparam F
+     * @param count
+     * @return aligned element count
+     */
+    template <typename F>
+    [[nodiscard]] inline constexpr size_t align_scratch_count(const size_t count) noexcept {
+        constexpr size_t alignment = kScratchAlignment / sizeof(F);
+        return (count + alignment - 1) / alignment * alignment;
+    }
+
+    /**
+     * read-only CFFT plan; transform workspace lives in caller-provided scratch
+     */
     template <typename F>
     struct CFFTState {
         size_t cfft_size = 0;
         size_t cfft_order = 0;
-        hwy::AlignedFreeUniquePtr<F[]> workspace;
 
         size_t micro_order = 0;
         std::vector<StageType> micro_stages;
-        hwy::AlignedFreeUniquePtr<F[]> micro_w;
+        hwy::AlignedFreeUniquePtr<const F[]> micro_w;
         std::vector<size_t> micro_w_strides;
         size_t micro_stride = 0;
 
         size_t num_macro_stages = 0;
-        hwy::AlignedFreeUniquePtr<F[]> macro_w;
+        hwy::AlignedFreeUniquePtr<const F[]> macro_w;
         std::vector<MacroTwiddleStage> macro_stages;
-        hwy::AlignedFreeUniquePtr<F[]> macro_w_tile;
         size_t macro_stride = 0;
 
         size_t num_micro_ffts = 0;
         size_t transpose_tile_stride = 0;
         std::vector<size_t> radix4_digit_reversal;
+
+        // scratch layout, in F elements
+        size_t scratch_size = 0;
     };
 
     inline constexpr size_t kHybridTransposeTileRows = 64;
@@ -105,7 +136,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * @tparam F
      * @param cfft_size
      * @return stride in scalar elements
-    */
+     */
     template <typename F>
     [[nodiscard]] inline constexpr size_t get_cfft_stride(const size_t cfft_size) noexcept {
         return cfft_size + (64 / sizeof(F)) + 16;
@@ -115,7 +146,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * get padding for each terminal-transpose row
      * @tparam F
      * @return padding in scalar elements
-    */
+     */
     template <typename F>
     [[nodiscard]] inline constexpr size_t get_transpose_padding() noexcept {
         return 64 / sizeof(std::complex<F>);
@@ -129,25 +160,26 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      */
     template <typename F>
     inline void generate_order_4_5_w(const size_t order, hwy::AlignedFreeUniquePtr<F[]>& w) {
-        const size_t w_size = (order == 4 ? 60 : 120);
-
-        w = common::allocate_aligned<F>(w_size << 1);
+        const size_t n = size_t{1} << order;
+        const size_t width = n / 4;
+        const size_t component_size = 3 * width;
+        w = common::allocate_aligned<F>(2 * component_size);
         F* HWY_RESTRICT w_r = w.get();
-        F* HWY_RESTRICT w_i = w.get() + w_size;
+        F* HWY_RESTRICT w_i = w.get() + component_size;
 
-        size_t offset = 0;
-        size_t width = (order == 4 ? 4 : 8);
-        for (size_t i = 0; i < 2; ++i) {
-            twiddle::generate_radix4<F>(width << 2, [&](const size_t m, const size_t k, const twiddle::Pair<F> p) {
-                w_r[offset + m * width + k] = p.c;
-                w_i[offset + m * width + k] = p.s;
-            });
-            offset += 3 * width;
-            width <<= 2;
-        }
+        twiddle::generate_radix4<F>(n, [&](const size_t m, const size_t k, const twiddle::Pair<F> p) {
+            w_r[m * width + k] = p.c;
+            w_i[m * width + k] = p.s;
+        });
     }
 
-    // emit directly into SIMD blocks
+    /**
+     * generate dense radix-4 twiddle factors directly into SIMD blocks
+     * @tparam F
+     * @tparam lanes
+     * @param width
+     * @param w
+     */
     template <typename F, size_t lanes>
     inline void generate_dense_radix4_w(const size_t width, F* const w) {
         twiddle::generate_radix4<F>(width << 2, [&](const size_t m, const size_t k, const twiddle::Pair<F> p) {
@@ -362,22 +394,21 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     }
 
     /**
-     * initialize twiddle factors and workspace for CFFT
+     * initialize twiddle factors and the scratch layout for CFFT
      * @tparam F
      * @param cfft_order
      * @param state
      */
     template <typename F>
     inline void init_cfft_state(const size_t cfft_order, CFFTState<F>& state) {
+        hwy::AlignedFreeUniquePtr<F[]> micro_w;
         const auto [max_l1_order, hybrid_switch_order] = common::get_hybrid_order_thresholds<F>();
         if (cfft_order < hybrid_switch_order) {
             state.micro_order = cfft_order;
             state.num_macro_stages = 0;
             state.micro_stride = common::init_stockham_cfft_state(state.micro_order, state.micro_stages,
-                                                                  state.micro_w, state.micro_w_strides);
-            if (state.micro_stride > 0) {
-                state.workspace = common::allocate_aligned<F>(4 * state.micro_stride);
-            }
+                                                                  micro_w, state.micro_w_strides);
+            state.scratch_size = 4 * state.micro_stride;
         } else {
             if ((cfft_order - max_l1_order) % 2 != 0) {
                 state.micro_order = max_l1_order - 1;
@@ -387,31 +418,25 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             state.num_macro_stages = (cfft_order - state.micro_order) / 2;
 
             state.micro_stride = common::init_stockham_cfft_state(state.micro_order, state.micro_stages,
-                                                                  state.micro_w, state.micro_w_strides);
+                                                                  micro_w, state.micro_w_strides);
 
+            hwy::AlignedFreeUniquePtr<F[]> macro_w;
             state.macro_stride = common::init_cooley_tukey_cfft_state(state.cfft_order, state.num_macro_stages,
-                                                                      state.macro_w, state.macro_stages);
-            size_t tile_width = 0;
-            for (const auto& stage : state.macro_stages) {
-                tile_width = std::max(tile_width, stage.tile_width);
-            }
-            if (tile_width != 0) {
-                state.macro_w_tile = common::allocate_aligned<F>(6 * tile_width);
-            }
-
+                                                                      macro_w, state.macro_stages);
+            state.macro_w = std::move(macro_w);
             state.num_micro_ffts = static_cast<size_t>(1) << (state.cfft_order - state.micro_order);
             const size_t micro_fft_size = static_cast<size_t>(1) << state.micro_order;
             const size_t transpose_tile_rows = std::min<size_t>(kHybridTransposeTileRows, state.num_micro_ffts);
             state.transpose_tile_stride =
                 transpose_tile_rows * (micro_fft_size + get_transpose_padding<F>()) + get_cache_color_padding<F>();
 
-            const size_t workspace_size =
+            state.scratch_size =
                 2 * state.macro_stride + 2 * state.transpose_tile_stride + 2 * state.micro_stride;
-            state.workspace = common::allocate_aligned<F>(workspace_size);
 
             common::init_radix4_digit_reversal(state.num_micro_ffts, state.num_macro_stages,
                                                state.radix4_digit_reversal);
         }
+        state.micro_w = std::move(micro_w);
     }
 
     /**

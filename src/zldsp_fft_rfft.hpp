@@ -7,6 +7,13 @@
 #include "zldsp_fft_rfft-inl.hpp"
 
 namespace zldsp::fft {
+    /**
+     * Static-dispatch RFFT plan with caller-provided scratch disjoint from input, output, and spectrum.
+     * Concurrent transforms need separate scratch and writable buffers. RFFT owns its scratch.
+     */
+    template <typename F>
+    using RFFTPlan = HWY_STATIC_NAMESPACE::RFFTPlan<F>;
+
     template <typename F>
     class RFFT {
         using Complex = std::complex<F>;

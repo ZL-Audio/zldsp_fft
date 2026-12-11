@@ -7,6 +7,13 @@
 #include "zldsp_fft_cfft-inl.hpp"
 
 namespace zldsp::fft {
+    /**
+     * Static-dispatch CFFT plan with caller-provided scratch disjoint from input and output.
+     * Concurrent transforms need separate scratch and writable buffers. CFFT owns its scratch.
+     */
+    template <typename F>
+    using CFFTPlan = HWY_STATIC_NAMESPACE::CFFTPlan<F>;
+
     template <typename F>
     class CFFT {
         using Complex = std::complex<F>;
