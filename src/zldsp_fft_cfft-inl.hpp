@@ -7,6 +7,7 @@
 
 #include <array>
 #include <complex>
+#include <concepts>
 #include <cstddef>
 #include <span>
 #include <type_traits>
@@ -39,6 +40,8 @@ namespace zldsp::fft::HWY_NAMESPACE {
                       "zldsp::fft requires a 128-bit or 256-bit Highway target");
 
         using Complex = std::complex<F>;
+        using SoA = std::array<F*, 2>;
+        using ConstSoA = std::array<const F*, 2>;
 
     private:
         common::CFFTState<F> state_;
@@ -77,7 +80,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param out_buffer
          * @param scratch caller-provided workspace as documented on CFFTPlan
          */
-        void forward(Complex* in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
+        void forward(const Complex* in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
             execute<true>(common::make_aos(in_buffer), common::make_aos(out_buffer), scratch);
         }
 
@@ -87,7 +90,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param out_buffer
          * @param scratch caller-provided workspace as documented on CFFTPlan
          */
-        void backward(Complex* in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
+        void backward(const Complex* in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
             execute<false>(common::make_aos(in_buffer), common::make_aos(out_buffer), scratch);
         }
 
@@ -97,7 +100,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param out_buffer
          * @param scratch caller-provided workspace as documented on CFFTPlan
          */
-        void forward(Complex* in_buffer, std::array<F*, 2> out_buffer, std::span<F> scratch) const noexcept {
+        void forward(const Complex* in_buffer, SoA out_buffer, std::span<F> scratch) const noexcept {
             execute<true>(common::make_aos(in_buffer), common::make_soa(out_buffer), scratch);
         }
 
@@ -107,7 +110,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param out_buffer
          * @param scratch caller-provided workspace as documented on CFFTPlan
          */
-        void backward(Complex* in_buffer, std::array<F*, 2> out_buffer, std::span<F> scratch) const noexcept {
+        void backward(const Complex* in_buffer, SoA out_buffer, std::span<F> scratch) const noexcept {
             execute<false>(common::make_aos(in_buffer), common::make_soa(out_buffer), scratch);
         }
 
@@ -117,8 +120,19 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param out_buffer
          * @param scratch caller-provided workspace as documented on CFFTPlan
          */
-        void forward(std::array<F*, 2> in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
+        void forward(ConstSoA in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
             execute<true>(common::make_soa(in_buffer), common::make_aos(out_buffer), scratch);
+        }
+
+        /**
+         * perform forward CFFT from mutable SoA input to AoS output
+         * @param in_buffer
+         * @param out_buffer
+         * @param scratch caller-provided workspace as documented on CFFTPlan
+         */
+        void forward(std::same_as<SoA> auto in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
+            // constrained auto keeps braced {re, im} resolving to ConstSoA
+            forward(ConstSoA{in_buffer[0], in_buffer[1]}, out_buffer, scratch);
         }
 
         /**
@@ -127,8 +141,18 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param out_buffer
          * @param scratch caller-provided workspace as documented on CFFTPlan
          */
-        void backward(std::array<F*, 2> in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
+        void backward(ConstSoA in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
             execute<false>(common::make_soa(in_buffer), common::make_aos(out_buffer), scratch);
+        }
+
+        /**
+         * perform backward CFFT from mutable SoA input to AoS output
+         * @param in_buffer
+         * @param out_buffer
+         * @param scratch caller-provided workspace as documented on CFFTPlan
+         */
+        void backward(std::same_as<SoA> auto in_buffer, Complex* out_buffer, std::span<F> scratch) const noexcept {
+            backward(ConstSoA{in_buffer[0], in_buffer[1]}, out_buffer, scratch);
         }
 
         /**
@@ -137,8 +161,18 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param out_buffer
          * @param scratch caller-provided workspace as documented on CFFTPlan
          */
-        void forward(std::array<F*, 2> in_buffer, std::array<F*, 2> out_buffer, std::span<F> scratch) const noexcept {
+        void forward(ConstSoA in_buffer, SoA out_buffer, std::span<F> scratch) const noexcept {
             execute<true>(common::make_soa(in_buffer), common::make_soa(out_buffer), scratch);
+        }
+
+        /**
+         * perform forward CFFT from mutable SoA input to SoA output
+         * @param in_buffer
+         * @param out_buffer
+         * @param scratch caller-provided workspace as documented on CFFTPlan
+         */
+        void forward(std::same_as<SoA> auto in_buffer, SoA out_buffer, std::span<F> scratch) const noexcept {
+            forward(ConstSoA{in_buffer[0], in_buffer[1]}, out_buffer, scratch);
         }
 
         /**
@@ -147,8 +181,18 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param out_buffer
          * @param scratch caller-provided workspace as documented on CFFTPlan
          */
-        void backward(std::array<F*, 2> in_buffer, std::array<F*, 2> out_buffer, std::span<F> scratch) const noexcept {
+        void backward(ConstSoA in_buffer, SoA out_buffer, std::span<F> scratch) const noexcept {
             execute<false>(common::make_soa(in_buffer), common::make_soa(out_buffer), scratch);
+        }
+
+        /**
+         * perform backward CFFT from mutable SoA input to SoA output
+         * @param in_buffer
+         * @param out_buffer
+         * @param scratch caller-provided workspace as documented on CFFTPlan
+         */
+        void backward(std::same_as<SoA> auto in_buffer, SoA out_buffer, std::span<F> scratch) const noexcept {
+            backward(ConstSoA{in_buffer[0], in_buffer[1]}, out_buffer, scratch);
         }
 
     private:
@@ -176,6 +220,8 @@ namespace zldsp::fft::HWY_NAMESPACE {
     template <typename F>
     class CFFT {
         using Complex = std::complex<F>;
+        using SoA = std::array<F*, 2>;
+        using ConstSoA = std::array<const F*, 2>;
 
     private:
         CFFTPlan<F> plan_;
@@ -199,7 +245,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param in_buffer
          * @param out_buffer
          */
-        void forward(Complex* in_buffer, Complex* out_buffer) noexcept {
+        void forward(const Complex* in_buffer, Complex* out_buffer) noexcept {
             plan_.forward(in_buffer, out_buffer, get_scratch());
         }
 
@@ -208,7 +254,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param in_buffer
          * @param out_buffer
          */
-        void backward(Complex* in_buffer, Complex* out_buffer) noexcept {
+        void backward(const Complex* in_buffer, Complex* out_buffer) noexcept {
             plan_.backward(in_buffer, out_buffer, get_scratch());
         }
 
@@ -217,7 +263,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param in_buffer
          * @param out_buffer
          */
-        void forward(Complex* in_buffer, std::array<F*, 2> out_buffer) noexcept {
+        void forward(const Complex* in_buffer, SoA out_buffer) noexcept {
             plan_.forward(in_buffer, out_buffer, get_scratch());
         }
 
@@ -226,7 +272,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param in_buffer
          * @param out_buffer
          */
-        void backward(Complex* in_buffer, std::array<F*, 2> out_buffer) noexcept {
+        void backward(const Complex* in_buffer, SoA out_buffer) noexcept {
             plan_.backward(in_buffer, out_buffer, get_scratch());
         }
 
@@ -235,8 +281,17 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param in_buffer
          * @param out_buffer
          */
-        void forward(std::array<F*, 2> in_buffer, Complex* out_buffer) noexcept {
+        void forward(ConstSoA in_buffer, Complex* out_buffer) noexcept {
             plan_.forward(in_buffer, out_buffer, get_scratch());
+        }
+
+        /**
+         * perform forward CFFT from mutable SoA input to AoS output
+         * @param in_buffer
+         * @param out_buffer
+         */
+        void forward(std::same_as<SoA> auto in_buffer, Complex* out_buffer) noexcept {
+            forward(ConstSoA{in_buffer[0], in_buffer[1]}, out_buffer);
         }
 
         /**
@@ -244,8 +299,17 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param in_buffer
          * @param out_buffer
          */
-        void backward(std::array<F*, 2> in_buffer, Complex* out_buffer) noexcept {
+        void backward(ConstSoA in_buffer, Complex* out_buffer) noexcept {
             plan_.backward(in_buffer, out_buffer, get_scratch());
+        }
+
+        /**
+         * perform backward CFFT from mutable SoA input to AoS output
+         * @param in_buffer
+         * @param out_buffer
+         */
+        void backward(std::same_as<SoA> auto in_buffer, Complex* out_buffer) noexcept {
+            backward(ConstSoA{in_buffer[0], in_buffer[1]}, out_buffer);
         }
 
         /**
@@ -253,8 +317,17 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param in_buffer
          * @param out_buffer
          */
-        void forward(std::array<F*, 2> in_buffer, std::array<F*, 2> out_buffer) noexcept {
+        void forward(ConstSoA in_buffer, SoA out_buffer) noexcept {
             plan_.forward(in_buffer, out_buffer, get_scratch());
+        }
+
+        /**
+         * perform forward CFFT from mutable SoA input to SoA output
+         * @param in_buffer
+         * @param out_buffer
+         */
+        void forward(std::same_as<SoA> auto in_buffer, SoA out_buffer) noexcept {
+            forward(ConstSoA{in_buffer[0], in_buffer[1]}, out_buffer);
         }
 
         /**
@@ -262,8 +335,17 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param in_buffer
          * @param out_buffer
          */
-        void backward(std::array<F*, 2> in_buffer, std::array<F*, 2> out_buffer) noexcept {
+        void backward(ConstSoA in_buffer, SoA out_buffer) noexcept {
             plan_.backward(in_buffer, out_buffer, get_scratch());
+        }
+
+        /**
+         * perform backward CFFT from mutable SoA input to SoA output
+         * @param in_buffer
+         * @param out_buffer
+         */
+        void backward(std::same_as<SoA> auto in_buffer, SoA out_buffer) noexcept {
+            backward(ConstSoA{in_buffer[0], in_buffer[1]}, out_buffer);
         }
 
     private:
