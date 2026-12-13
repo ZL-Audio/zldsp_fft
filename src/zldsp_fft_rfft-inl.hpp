@@ -19,6 +19,7 @@
 
 #include "common/zldsp_fft_common_execute.hpp"
 #include "common/zldsp_fft_common_init.hpp"
+#include "common/zldsp_fft_common_rfft.hpp"
 
 HWY_BEFORE_NAMESPACE();
 
@@ -82,10 +83,8 @@ namespace zldsp::fft::HWY_NAMESPACE {
             reuse_outputs_ = enabled;
         }
 #endif
-        explicit RFFTPlan(const size_t rfft_order) : rfft_size_(static_cast<size_t>(1) << rfft_order) {
-            state_.cfft_order = rfft_order - 1;
-            state_.cfft_size = static_cast<size_t>(1) << state_.cfft_order;
-            common::init_cfft_state(state_.cfft_order, state_);
+        explicit RFFTPlan(const size_t rfft_order) :
+            state_(common::make_cfft_state<F>(rfft_order - 1)), rfft_size_(size_t{1} << rfft_order) {
             // the CFFT scratch comes first; the RFFT keeps its CFFT output and backward input either
             // inside the CFFT workspace or in a region of its own after it
             if (state_.cfft_order < 6) {
@@ -93,7 +92,8 @@ namespace zldsp::fft::HWY_NAMESPACE {
                 backward_cfft_input_ = forward_cfft_output_;
                 scratch_size_ = 2 * state_.cfft_size;
             } else if (state_.num_macro_stages == 0) {
-                if (state_.micro_stages.size() % 2 == 0) {
+                // Stockham writes buffer 1 first, then alternates; use the free half for the last store
+                if (common::stockham_num_passes(state_.micro_order) % 2 == 0) {
                     forward_cfft_output_ = {0, state_.micro_stride};
                 } else {
                     forward_cfft_output_ = {2 * state_.micro_stride, 3 * state_.micro_stride};
@@ -187,7 +187,10 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @param scratch caller-provided workspace as documented on RFFTPlan
          */
         void forward_sqr_mag(const F* in_buffer, F* out_buffer, std::span<F> scratch) const noexcept {
-            execute_forward_sqr_mag(in_buffer, out_buffer, scratch);
+            F* data = check_scratch(scratch);
+            const auto bins = at(data, forward_cfft_output_);
+            common::execute_cfft<true>(state_, common::AoSPtr<const F>{in_buffer}, bins, data);
+            common::execute_rfft_forward_sqr_mag_post(bins, out_buffer, state_.cfft_order, rfft_w_.get());
         }
 
         /**
@@ -254,7 +257,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @return true if the ranges overlap
          */
         [[nodiscard]] static bool buffers_overlap(const F* a, const size_t a_count,
-                                                 const F* b, const size_t b_count) noexcept {
+                                                  const F* b, const size_t b_count) noexcept {
             constexpr auto max_address = std::numeric_limits<std::uintptr_t>::max();
             if (a_count > max_address / sizeof(F) || b_count > max_address / sizeof(F)) {
                 return true;
@@ -270,6 +273,25 @@ namespace zldsp::fft::HWY_NAMESPACE {
         }
 
         /**
+         * check whether the real input overlaps the RFFT output spectrum, including the extra Nyquist bin and split output planes
+         * @tparam OutPtr
+         * @param in
+         * @param out
+         * @return true if input and output overlap, or if split output planes overlap
+         */
+        template <typename OutPtr>
+        [[nodiscard]] bool forward_buffers_overlap(const F* in, OutPtr out) const noexcept {
+            if constexpr (std::is_same_v<OutPtr, common::SoAPtr<F>>) {
+                const size_t bins = state_.cfft_size + 1;
+                return buffers_overlap(in, rfft_size_, out.real, bins) ||
+                    buffers_overlap(in, rfft_size_, out.imag, bins) ||
+                    buffers_overlap(out.real, bins, out.imag, bins);
+            } else {
+                return buffers_overlap(in, rfft_size_, out.interleaved, rfft_size_ + 2);
+            }
+        }
+
+        /**
          * check whether an RFFT input spectrum overlaps the real output
          * @tparam InPtr
          * @param in
@@ -277,31 +299,17 @@ namespace zldsp::fft::HWY_NAMESPACE {
          * @return true if input and output overlap
          */
         template <typename InPtr>
-        [[nodiscard]] bool backward_input_overlaps_output(InPtr in, const F* out) const noexcept {
+        [[nodiscard]] bool backward_buffers_overlap(InPtr in, const F* out) const noexcept {
             if constexpr (std::is_same_v<InPtr, common::SoAPtr<const F>>) {
                 return buffers_overlap(in.real, state_.cfft_size + 1, out, rfft_size_) ||
-                       buffers_overlap(in.imag, state_.cfft_size + 1, out, rfft_size_);
+                    buffers_overlap(in.imag, state_.cfft_size + 1, out, rfft_size_);
             } else {
                 return buffers_overlap(in.interleaved, rfft_size_ + 2, out, rfft_size_);
             }
         }
 
         /**
-         * execute forward RFFT and write squared magnitudes
-         * @param in
-         * @param out
-         * @param scratch
-         */
-        void execute_forward_sqr_mag(const F* in, F* out, const std::span<F> scratch) const noexcept {
-            F* data = check_scratch(scratch);
-            const auto forward_cfft_output = at(data, forward_cfft_output_);
-            common::execute_cfft<true>(state_, common::AoSPtr<const F>{in}, forward_cfft_output, data);
-            common::execute_rfft_forward_sqr_mag_post(forward_cfft_output, out,
-                                                      state_.cfft_order, rfft_w_.get());
-        }
-
-        /**
-         * execute RFFT convolution
+         * execute RFFT convolution; the fused spectral product turns the forward output into the backward input in scratch
          * @tparam SpectrumPtr
          * @param in
          * @param spectrum
@@ -317,12 +325,11 @@ namespace zldsp::fft::HWY_NAMESPACE {
             common::execute_rfft_convolve<F>(
                 {forward_cfft_output.real, forward_cfft_output.imag}, spectrum,
                 {backward_cfft_input.real, backward_cfft_input.imag}, state_.cfft_order, rfft_w_.get());
-            common::execute_cfft<false>(state_, backward_cfft_input,
-                                       common::make_aos(reinterpret_cast<Complex*>(out)), data);
+            common::execute_cfft<false>(state_, backward_cfft_input, common::AoSPtr<F>{out}, data);
         }
 
         /**
-         * execute forward RFFT
+         * execute forward RFFT; a disjoint hybrid output can receive the CFFT directly and be post-processed in place
          * @tparam OutPtr
          * @param in
          * @param out
@@ -331,23 +338,10 @@ namespace zldsp::fft::HWY_NAMESPACE {
         template <typename OutPtr>
         void execute_forward(const F* in, OutPtr out, const std::span<F> scratch) const noexcept {
             F* data = check_scratch(scratch);
-            if constexpr (std::is_same_v<OutPtr, common::SoAPtr<F>>) {
-                const size_t bins = state_.cfft_size + 1;
-                if (state_.num_macro_stages != 0 && reuse_outputs_ &&
-                    !buffers_overlap(in, rfft_size_, out.real, bins) &&
-                    !buffers_overlap(in, rfft_size_, out.imag, bins) &&
-                    !buffers_overlap(out.real, bins, out.imag, bins)) {
-                    common::execute_cfft<true>(state_, common::AoSPtr<const F>{in}, out, data);
-                    common::execute_rfft_forward_post_inplace(out, state_.cfft_order, rfft_w_.get());
-                    return;
-                }
-            } else {
-                if (state_.num_macro_stages != 0 && reuse_outputs_ &&
-                    !buffers_overlap(in, rfft_size_, out.interleaved, rfft_size_ + 2)) {
-                    common::execute_cfft<true>(state_, common::AoSPtr<const F>{in}, out, data);
-                    common::execute_rfft_forward_post_inplace(out, state_.cfft_order, rfft_w_.get());
-                    return;
-                }
+            if (state_.num_macro_stages != 0 && reuse_outputs_ && !forward_buffers_overlap(in, out)) {
+                common::execute_cfft<true>(state_, common::AoSPtr<const F>{in}, out, data);
+                common::execute_rfft_forward_post_inplace(out, state_.cfft_order, rfft_w_.get());
+                return;
             }
             const auto forward_cfft_output = at(data, forward_cfft_output_);
             common::execute_cfft<true>(state_, common::AoSPtr<const F>{in}, forward_cfft_output, data);
@@ -365,21 +359,19 @@ namespace zldsp::fft::HWY_NAMESPACE {
         template <typename InPtr>
         void execute_backward(InPtr in, F* out, const std::span<F> scratch) const noexcept {
             F* data = check_scratch(scratch);
-            if (state_.num_macro_stages != 0 && reuse_outputs_ && !backward_input_overlaps_output(in, out)) {
+            if (state_.num_macro_stages != 0 && reuse_outputs_ && !backward_buffers_overlap(in, out)) {
                 // reuse the real output as SoA scratch, ending each restricted view before changing layouts
                 common::execute_rfft_backward_pre(in, common::make_soa<F>({out, out + state_.cfft_size}),
-                                                   state_.cfft_order, rfft_w_.get());
+                                                  state_.cfft_order, rfft_w_.get());
                 common::execute_hybrid_macro<false>(state_, common::make_soa<F>({out, out + state_.cfft_size}),
                                                     data);
-                common::dispatch_hybrid_tail<false>(state_, common::make_aos<F>(reinterpret_cast<Complex*>(out)),
-                                                    data);
+                common::dispatch_hybrid_tail<false>(state_, common::AoSPtr<F>{out}, data);
                 return;
             }
             const auto backward_cfft_input = at(data, backward_cfft_input_);
             common::execute_rfft_backward_pre(in, backward_cfft_input,
                                               state_.cfft_order, rfft_w_.get());
-            common::execute_cfft<false>(state_, backward_cfft_input,
-                                        common::make_aos<F>(reinterpret_cast<Complex*>(out)), data);
+            common::execute_cfft<false>(state_, backward_cfft_input, common::AoSPtr<F>{out}, data);
         }
     };
 
@@ -407,8 +399,8 @@ namespace zldsp::fft::HWY_NAMESPACE {
             plan_.set_experiment_output_reuse(enabled);
         }
 #endif
-        explicit RFFT(const size_t rfft_order)
-            : plan_(rfft_order), scratch_(common::allocate_aligned<F>(plan_.get_scratch_size())) {
+        explicit RFFT(const size_t rfft_order) :
+            plan_(rfft_order), scratch_(common::allocate_aligned<F>(plan_.get_scratch_size())) {
         }
 
         [[nodiscard]] size_t get_size() const noexcept {

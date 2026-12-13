@@ -52,10 +52,8 @@ namespace zldsp::fft::HWY_NAMESPACE {
          */
         static constexpr size_t kScratchAlignment = common::kScratchAlignment;
 
-        explicit CFFTPlan(const size_t cfft_order) {
-            state_.cfft_size = static_cast<size_t>(1) << cfft_order;
-            state_.cfft_order = cfft_order;
-            common::init_cfft_state(cfft_order, state_);
+        explicit CFFTPlan(const size_t cfft_order) :
+            state_(common::make_cfft_state<F>(cfft_order)) {
         }
 
         [[nodiscard]] size_t get_size() const noexcept {
@@ -228,8 +226,8 @@ namespace zldsp::fft::HWY_NAMESPACE {
         hwy::AlignedFreeUniquePtr<F[]> scratch_;
 
     public:
-        explicit CFFT(const size_t cfft_order)
-            : plan_(cfft_order), scratch_(common::allocate_aligned<F>(plan_.get_scratch_size())) {
+        explicit CFFT(const size_t cfft_order) :
+            plan_(cfft_order), scratch_(common::allocate_aligned<F>(plan_.get_scratch_size())) {
         }
 
         [[nodiscard]] size_t get_size() const noexcept {

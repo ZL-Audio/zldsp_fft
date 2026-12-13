@@ -17,6 +17,8 @@ HWY_BEFORE_NAMESPACE();
 namespace zldsp::fft::HWY_NAMESPACE::common {
     namespace hn = hwy::HWY_NAMESPACE;
 
+    // orders 0 through 5 use registers and local storage, so the plan needs no CFFT scratch
+
     /**
      * execute hard-coded CFFT for order = 0
      * @tparam is_forward
@@ -46,10 +48,10 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     inline void execute_cfft_order_1(InPtr in, OutPtr out) noexcept {
         F r0, i0, r1, i1;
         load_scalar<is_forward>(in, r0, i0);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(1)), r1, i1);
+        load_scalar<is_forward>(in.advance_complex(1), r1, i1);
 
         store_scalar<is_forward>(out, r0 + r1, i0 + i1);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(1)), r0 - r1, i0 - i1);
+        store_scalar<is_forward>(out.advance_complex(1), r0 - r1, i0 - i1);
     }
 
     /**
@@ -66,9 +68,9 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         F r0, i0, r1, i1, r2, i2, r3, i3;
 
         load_scalar<is_forward>(in, r0, i0);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(1)), r1, i1);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(2)), r2, i2);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(3)), r3, i3);
+        load_scalar<is_forward>(in.advance_complex(1), r1, i1);
+        load_scalar<is_forward>(in.advance_complex(2), r2, i2);
+        load_scalar<is_forward>(in.advance_complex(3), r3, i3);
 
         const auto t0_r = r0 + r2, t0_i = i0 + i2;
         const auto t1_r = r0 - r2, t1_i = i0 - i2;
@@ -76,9 +78,9 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         const auto t3_r = r1 - r3, t3_i = i1 - i3;
 
         store_scalar<is_forward>(out, t0_r + t2_r, t0_i + t2_i);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(1)), t1_r + t3_i, t1_i - t3_r);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(2)), t0_r - t2_r, t0_i - t2_i);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(3)), t1_r - t3_i, t1_i + t3_r);
+        store_scalar<is_forward>(out.advance_complex(1), t1_r + t3_i, t1_i - t3_r);
+        store_scalar<is_forward>(out.advance_complex(2), t0_r - t2_r, t0_i - t2_i);
+        store_scalar<is_forward>(out.advance_complex(3), t1_r - t3_i, t1_i + t3_r);
     }
 
     /**
@@ -98,13 +100,13 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         F x4_r, x4_i, x5_r, x5_i, x6_r, x6_i, x7_r, x7_i;
 
         load_scalar<is_forward>(in, x0_r, x0_i);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(1)), x1_r, x1_i);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(2)), x2_r, x2_i);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(3)), x3_r, x3_i);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(4)), x4_r, x4_i);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(5)), x5_r, x5_i);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(6)), x6_r, x6_i);
-        load_scalar<is_forward>(in.shift(InPtr::get_complex_offset(7)), x7_r, x7_i);
+        load_scalar<is_forward>(in.advance_complex(1), x1_r, x1_i);
+        load_scalar<is_forward>(in.advance_complex(2), x2_r, x2_i);
+        load_scalar<is_forward>(in.advance_complex(3), x3_r, x3_i);
+        load_scalar<is_forward>(in.advance_complex(4), x4_r, x4_i);
+        load_scalar<is_forward>(in.advance_complex(5), x5_r, x5_i);
+        load_scalar<is_forward>(in.advance_complex(6), x6_r, x6_i);
+        load_scalar<is_forward>(in.advance_complex(7), x7_r, x7_i);
 
         const auto t0_r = x0_r + x4_r, t0_i = x0_i + x4_i;
         const auto t1_r = x0_r - x4_r, t1_i = x0_i - x4_i;
@@ -134,13 +136,13 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
         const auto v3_i = -(y13_r + y13_i) * kInvSqrt2;
 
         store_scalar<is_forward>(out, y00_r + v0_r, y00_i + v0_i);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(1)), y01_r + v1_r, y01_i + v1_i);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(2)), y02_r + v2_r, y02_i + v2_i);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(3)), y03_r + v3_r, y03_i + v3_i);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(4)), y00_r - v0_r, y00_i - v0_i);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(5)), y01_r - v1_r, y01_i - v1_i);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(6)), y02_r - v2_r, y02_i - v2_i);
-        store_scalar<is_forward>(out.shift(OutPtr::get_complex_offset(7)), y03_r - v3_r, y03_i - v3_i);
+        store_scalar<is_forward>(out.advance_complex(1), y01_r + v1_r, y01_i + v1_i);
+        store_scalar<is_forward>(out.advance_complex(2), y02_r + v2_r, y02_i + v2_i);
+        store_scalar<is_forward>(out.advance_complex(3), y03_r + v3_r, y03_i + v3_i);
+        store_scalar<is_forward>(out.advance_complex(4), y00_r - v0_r, y00_i - v0_i);
+        store_scalar<is_forward>(out.advance_complex(5), y01_r - v1_r, y01_i - v1_i);
+        store_scalar<is_forward>(out.advance_complex(6), y02_r - v2_r, y02_i - v2_i);
+        store_scalar<is_forward>(out.advance_complex(7), y03_r - v3_r, y03_i - v3_i);
     }
 
     /**
@@ -168,7 +170,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             {
                 hn::Vec<decltype(d)> x0_r, x0_i, x1_r, x1_i;
                 load_complex<is_forward>(d, in, x0_r, x0_i);
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(8)), x1_r, x1_i);
+                load_complex<is_forward>(d, in.advance_complex(8), x1_r, x1_i);
 
                 const auto t02_r = hn::Add(x0_r, x1_r), t02_i = hn::Add(x0_i, x1_i);
                 const auto t13_r = hn::Sub(x0_r, x1_r), t13_i = hn::Sub(x0_i, x1_i);
@@ -227,21 +229,21 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             {
                 const auto f2_r = hn::Sub(s0_r, s2_r), f2_i = hn::Sub(s0_i, s2_i);
                 const auto f3_r = hn::Sub(s1_r, s3_i), f3_i = hn::Add(s1_i, s3_r);
-                store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(8)),
+                store_complex<is_forward>(d, out.advance_complex(8),
                                           hn::Combine(d, f3_r, f2_r), hn::Combine(d, f3_i, f2_i));
             }
         } else if constexpr (lanes <= 4) {
             for (size_t i = 0; i < 4; i += lanes) {
                 hn::Vec<decltype(d)> x0_r, x0_i, x1_r, x1_i, x2_r, x2_i, x3_r, x3_i;
 
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(i)), x0_r, x0_i);
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(i + 8)), x2_r, x2_i);
+                load_complex<is_forward>(d, in.advance_complex(i), x0_r, x0_i);
+                load_complex<is_forward>(d, in.advance_complex(i + 8), x2_r, x2_i);
 
                 const auto t0_r = hn::Add(x0_r, x2_r), t0_i = hn::Add(x0_i, x2_i);
                 const auto t1_r = hn::Sub(x0_r, x2_r), t1_i = hn::Sub(x0_i, x2_i);
 
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(i + 4)), x1_r, x1_i);
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(i + 12)), x3_r, x3_i);
+                load_complex<is_forward>(d, in.advance_complex(i + 4), x1_r, x1_i);
+                load_complex<is_forward>(d, in.advance_complex(i + 12), x3_r, x3_i);
 
                 const auto t2_r = hn::Add(x1_r, x3_r), t2_i = hn::Add(x1_i, x3_i);
                 const auto t3_r = hn::Sub(x1_r, x3_r), t3_i = hn::Sub(x1_i, x3_i);
@@ -277,13 +279,13 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                 const auto s0_r = hn::Add(r0, t2_r), s0_i = hn::Add(i0, t2_i);
                 const auto s1_r = hn::Sub(r0, t2_r), s1_i = hn::Sub(i0, t2_i);
 
-                store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(i)),
+                store_complex<is_forward>(d, out.advance_complex(i),
                                           hn::Add(s0_r, s2_r), hn::Add(s0_i, s2_i));
-                store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(i + 8)),
+                store_complex<is_forward>(d, out.advance_complex(i + 8),
                                           hn::Sub(s0_r, s2_r), hn::Sub(s0_i, s2_i));
-                store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(i + 4)),
+                store_complex<is_forward>(d, out.advance_complex(i + 4),
                                           hn::Add(s1_r, s3_i), hn::Sub(s1_i, s3_r));
-                store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(i + 12)),
+                store_complex<is_forward>(d, out.advance_complex(i + 12),
                                           hn::Sub(s1_r, s3_i), hn::Add(s1_i, s3_r));
             }
         }
@@ -317,12 +319,12 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
 
             hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
             load_complex<is_forward>(d, in, a_r, a_i);
-            load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(16)), b_r, b_i);
+            load_complex<is_forward>(d, in.advance_complex(16), b_r, b_i);
             const auto vec_t0_r = hn::Add(a_r, b_r), vec_t0_i = hn::Add(a_i, b_i);
             const auto vec_t1_r = hn::Sub(a_r, b_r), vec_t1_i = hn::Sub(a_i, b_i);
 
-            load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(8)), a_r, a_i);
-            load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(24)), b_r, b_i);
+            load_complex<is_forward>(d, in.advance_complex(8), a_r, a_i);
+            load_complex<is_forward>(d, in.advance_complex(24), b_r, b_i);
             const auto vec_t2_r = hn::Add(a_r, b_r), vec_t2_i = hn::Add(a_i, b_i);
             const auto vec_t3_r = hn::Sub(a_r, b_r), vec_t3_i = hn::Sub(a_i, b_i);
 
@@ -405,11 +407,11 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
 
             store_complex<is_forward>(d, out,
                                       hn::Add(s0_r, s2_r), hn::Add(s0_i, s2_i));
-            store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(8)),
+            store_complex<is_forward>(d, out.advance_complex(8),
                                       hn::Add(s1_r, s3_i), hn::Sub(s1_i, s3_r));
-            store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(16)),
+            store_complex<is_forward>(d, out.advance_complex(16),
                                       hn::Sub(s0_r, s2_r), hn::Sub(s0_i, s2_i));
-            store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(24)),
+            store_complex<is_forward>(d, out.advance_complex(24),
                                       hn::Sub(s1_r, s3_i), hn::Add(s1_i, s3_r));
 
         } else if constexpr (lanes <= 4) {
@@ -418,12 +420,12 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                 hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
 
                 load_complex<is_forward>(d, in, a_r, a_i);
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(16)), b_r, b_i);
+                load_complex<is_forward>(d, in.advance_complex(16), b_r, b_i);
                 const auto t0_r = hn::Add(a_r, b_r), t0_i = hn::Add(a_i, b_i);
                 const auto t1_r = hn::Sub(a_r, b_r), t1_i = hn::Sub(a_i, b_i);
 
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(8)), a_r, a_i);
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(24)), b_r, b_i);
+                load_complex<is_forward>(d, in.advance_complex(8), a_r, a_i);
+                load_complex<is_forward>(d, in.advance_complex(24), b_r, b_i);
                 const auto t2_r = hn::Add(a_r, b_r), t2_i = hn::Add(a_i, b_i);
                 const auto t3_r = hn::Sub(a_r, b_r), t3_i = hn::Sub(a_i, b_i);
 
@@ -432,13 +434,13 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                 const auto y02_r = hn::Sub(t0_r, t2_r), y02_i = hn::Sub(t0_i, t2_i);
                 const auto y03_r = hn::Sub(t1_r, t3_i), y03_i = hn::Add(t1_i, t3_r);
 
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(4)), a_r, a_i);
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(20)), b_r, b_i);
+                load_complex<is_forward>(d, in.advance_complex(4), a_r, a_i);
+                load_complex<is_forward>(d, in.advance_complex(20), b_r, b_i);
                 const auto u0_r = hn::Add(a_r, b_r), u0_i = hn::Add(a_i, b_i);
                 const auto u1_r = hn::Sub(a_r, b_r), u1_i = hn::Sub(a_i, b_i);
 
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(12)), a_r, a_i);
-                load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(28)), b_r, b_i);
+                load_complex<is_forward>(d, in.advance_complex(12), a_r, a_i);
+                load_complex<is_forward>(d, in.advance_complex(28), b_r, b_i);
                 const auto u2_r = hn::Add(a_r, b_r), u2_i = hn::Add(a_i, b_i);
                 const auto u3_r = hn::Sub(a_r, b_r), u3_i = hn::Sub(a_i, b_i);
 
@@ -492,13 +494,13 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                 for (size_t index = 0; index < 4; index += lanes) {
                     hn::Vec<decltype(d)> a_r, a_i, b_r, b_i;
 
-                    load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(index)), a_r, a_i);
-                    load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(index + 16)), b_r, b_i);
+                    load_complex<is_forward>(d, in.advance_complex(index), a_r, a_i);
+                    load_complex<is_forward>(d, in.advance_complex(index + 16), b_r, b_i);
                     const auto t0_r = hn::Add(a_r, b_r), t0_i = hn::Add(a_i, b_i);
                     const auto t1_r = hn::Sub(a_r, b_r), t1_i = hn::Sub(a_i, b_i);
 
-                    load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(index + 8)), a_r, a_i);
-                    load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(index + 24)), b_r, b_i);
+                    load_complex<is_forward>(d, in.advance_complex(index + 8), a_r, a_i);
+                    load_complex<is_forward>(d, in.advance_complex(index + 24), b_r, b_i);
                     const auto t2_r = hn::Add(a_r, b_r), t2_i = hn::Add(a_i, b_i);
                     const auto t3_r = hn::Sub(a_r, b_r), t3_i = hn::Sub(a_i, b_i);
 
@@ -507,13 +509,13 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                     const auto y02_r = hn::Sub(t0_r, t2_r), y02_i = hn::Sub(t0_i, t2_i);
                     const auto y03_r = hn::Sub(t1_r, t3_i), y03_i = hn::Add(t1_i, t3_r);
 
-                    load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(index + 4)), a_r, a_i);
-                    load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(index + 20)), b_r, b_i);
+                    load_complex<is_forward>(d, in.advance_complex(index + 4), a_r, a_i);
+                    load_complex<is_forward>(d, in.advance_complex(index + 20), b_r, b_i);
                     const auto u0_r = hn::Add(a_r, b_r), u0_i = hn::Add(a_i, b_i);
                     const auto u1_r = hn::Sub(a_r, b_r), u1_i = hn::Sub(a_i, b_i);
 
-                    load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(index + 12)), a_r, a_i);
-                    load_complex<is_forward>(d, in.shift(InPtr::get_complex_offset(index + 28)), b_r, b_i);
+                    load_complex<is_forward>(d, in.advance_complex(index + 12), a_r, a_i);
+                    load_complex<is_forward>(d, in.advance_complex(index + 28), b_r, b_i);
                     const auto u2_r = hn::Add(a_r, b_r), u2_i = hn::Add(a_i, b_i);
                     const auto u3_r = hn::Sub(a_r, b_r), u3_i = hn::Sub(a_i, b_i);
 
@@ -592,13 +594,13 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                 const auto s0_r = hn::Add(r0, t2_r), s0_i = hn::Add(i0, t2_i);
                 const auto s1_r = hn::Sub(r0, t2_r), s1_i = hn::Sub(i0, t2_i);
 
-                store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(k)),
+                store_complex<is_forward>(d, out.advance_complex(k),
                                           hn::Add(s0_r, s2_r), hn::Add(s0_i, s2_i));
-                store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(k + 8)),
+                store_complex<is_forward>(d, out.advance_complex(k + 8),
                                           hn::Add(s1_r, s3_i), hn::Sub(s1_i, s3_r));
-                store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(k + 16)),
+                store_complex<is_forward>(d, out.advance_complex(k + 16),
                                           hn::Sub(s0_r, s2_r), hn::Sub(s0_i, s2_i));
-                store_complex<is_forward>(d, out.shift(OutPtr::get_complex_offset(k + 24)),
+                store_complex<is_forward>(d, out.advance_complex(k + 24),
                                           hn::Sub(s1_r, s3_i), hn::Add(s1_i, s3_r));
             }
         }
