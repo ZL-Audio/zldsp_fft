@@ -190,9 +190,11 @@ namespace zldsp::fft::HWY_NAMESPACE::common::twiddle {
         std::vector<Anchor> anchors_;
     };
 
-    // write(m, k, p): forward root at (m + 1) * k
-    template <typename F, typename Write>
+    // write(m, k, p) receives the forward root at (m + 1) * k
+    // generate the first two harmonics for signed radix-4 DIF and all three for Stockham
+    template <typename F, size_t harmonics = 3, typename Write>
     inline void generate_radix4(const size_t n, const Write& write) {
+        static_assert(harmonics == 2 || harmonics == 3);
         const size_t quarter = n / 4, half_n = n / 2, last = n / 8;
         const SplitTable table(n, last, std::is_same_v<F, float>);
         const auto emit = [&](const size_t index, const Pair<F> p) {
@@ -202,8 +204,10 @@ namespace zldsp::fft::HWY_NAMESPACE::common::twiddle {
             if (index < half_n && (index & 1) == 0) {
                 write(1, index / 2, p);
             }
-            if (index % 3 == 0) {
-                write(2, index / 3, p);
+            if constexpr (harmonics == 3) {
+                if (index % 3 == 0) {
+                    write(2, index / 3, p);
+                }
             }
         };
         for (size_t k = 0; k <= last; ++k) {
@@ -214,14 +218,18 @@ namespace zldsp::fft::HWY_NAMESPACE::common::twiddle {
             } else {
                 p = {a.c.hi, a.s.hi};
             }
-            // emit each phase in [0, 3*n/4) once
+            // emit each phase in [0, harmonics * n/4) once
             emit(k, {p.c, -p.s});
             emit(quarter + k, {-p.s, -p.c});
-            emit(half_n + k, {-p.c, p.s});
+            if constexpr (harmonics == 3) {
+                emit(half_n + k, {-p.c, p.s});
+            }
             if (k != 0 && k != last) {
                 emit(quarter - k, {p.s, -p.c});
                 emit(half_n - k, {-p.c, -p.s});
-                emit(3 * quarter - k, {-p.s, p.c});
+                if constexpr (harmonics == 3) {
+                    emit(3 * quarter - k, {-p.s, p.c});
+                }
             }
         }
     }

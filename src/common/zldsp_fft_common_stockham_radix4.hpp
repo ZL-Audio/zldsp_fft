@@ -38,8 +38,14 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     template <size_t order, typename F, typename InPtr>
     [[nodiscard]] inline constexpr Radix4Layout fixed_radix4_layout() noexcept {
         static_assert(order >= 6 && order % 2 == 0);
-        if constexpr (HWY_TARGET == HWY_AVX2 && std::is_same_v<F, float> && order >= 8) {
-            return kUseLaneLocalAoS<F, InPtr> ? Radix4Layout::kPairedDistance2 : Radix4Layout::kPairedDistance4;
+        if constexpr (HWY_TARGET == HWY_AVX2 && std::is_same_v<F, float>) {
+            // the lane-local AoS unpack pairs butterflies two positions apart
+            if constexpr (kUseLaneLocalAoS<F, InPtr>) {
+                return Radix4Layout::kPairedDistance2;
+            } else if constexpr (order >= 8) {
+                // order 6 has only two vectors per arm in the width-4 pass, too few for distance 4
+                return Radix4Layout::kPairedDistance4;
+            }
         }
         return Radix4Layout::kNatural;
     }

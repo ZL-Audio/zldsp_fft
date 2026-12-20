@@ -25,10 +25,14 @@ HWY_BEFORE_NAMESPACE();
 namespace zldsp::fft::HWY_NAMESPACE::common {
     namespace hn = hwy::HWY_NAMESPACE;
 
+    // signed radix-4 DIF uses digits 0, 1, 2, -1 and shares the first harmonic between the odd arms
+    inline constexpr size_t kMacroTwiddleHarmonics = 2;
+    inline constexpr size_t kMacroTwiddleScalars = 2 * kMacroTwiddleHarmonics;
+
     struct MacroTwiddleStage {
         size_t w_stride = 0;
-        // use zero for dense SIMD-block tables, otherwise store
-        // 6 * tile_width fine factors followed by six scalar factors per tile
+        // use zero for a dense table, otherwise store two fine roots per position
+        // in SIMD blocks followed by two complex coarse roots per tile
         size_t tile_width = 0;
     };
 
@@ -39,8 +43,8 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      */
     template <typename F>
     [[nodiscard]] inline size_t get_macro_twiddle_tile_width() {
-        // budget a quarter of L1 for the fine factors
-        const size_t max_tile_width = get_l1d_cache_size() / (24 * sizeof(F));
+        // budget one sixth of L1 for the fine factors
+        const size_t max_tile_width = get_l1d_cache_size() / (6 * kMacroTwiddleScalars * sizeof(F));
         static constexpr size_t lanes = hn::MaxLanes(hn::ScalableTag<F>());
         return std::max(lanes, std::min<size_t>(256, std::bit_floor(max_tile_width)));
     }
@@ -167,19 +171,21 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
      * generate dense radix-4 twiddle factors directly into SIMD blocks
      * @tparam F
      * @tparam lanes
+     * @tparam harmonics number of roots per position (2 for macro DIF, 3 for Stockham)
      * @param width
      * @param w
      */
-    template <typename F, size_t lanes>
+    template <typename F, size_t lanes, size_t harmonics = 3>
     inline void generate_dense_radix4_w(const size_t width, F* const w) {
-        twiddle::generate_radix4<F>(width << 2, [&](const size_t m, const size_t k, const twiddle::Pair<F> p) {
-            const size_t offset = (k / lanes) * 6 * lanes + 2 * m * lanes + k % lanes;
+        const auto write = [&](const size_t m, const size_t k, const twiddle::Pair<F> p) {
+            const size_t offset = ((k / lanes) * harmonics + m) * 2 * lanes + k % lanes;
             w[offset] = p.c;
             w[offset + lanes] = p.s;
-        });
+        };
+        twiddle::generate_radix4<F, harmonics>(width << 2, write);
         // repeat small stages to fill SIMD lanes
         for (size_t k = width; k < lanes; ++k) {
-            for (size_t m = 0; m < 3; ++m) {
+            for (size_t m = 0; m < harmonics; ++m) {
                 w[2 * m * lanes + k] = w[2 * m * lanes + (k & (width - 1))];
                 w[(2 * m + 1) * lanes + k] = w[(2 * m + 1) * lanes + (k & (width - 1))];
             }
@@ -277,13 +283,13 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                 const size_t width = sub_n >> 2;
                 const size_t num_blocks = std::max<size_t>(1, width / lanes);
                 auto& stage = stages[i];
-                stage = {num_blocks * 6 * lanes, 0};
+                stage = {num_blocks * kMacroTwiddleScalars * lanes, 0};
                 if constexpr (vector_bytes == 32) {
                     if (order - 2 * i >= min_compact_order) {
                         const size_t stage_tile_width = std::min(tile_width, width);
-                        const size_t coarse_scalars = 6 * (width / stage_tile_width);
+                        const size_t coarse_scalars = kMacroTwiddleScalars * (width / stage_tile_width);
                         // keep every subsequent stage aligned for SIMD loads
-                        const size_t compact_stride = 6 * stage_tile_width +
+                        const size_t compact_stride = kMacroTwiddleScalars * stage_tile_width +
                             ((coarse_scalars + lanes - 1) / lanes) * lanes;
                         stage = {compact_stride, stage_tile_width};
                     }
@@ -306,22 +312,24 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
                 const size_t width = sub_n >> 2;
                 const auto& stage = stages[i];
                 if (stage.tile_width == 0) {
-                    generate_dense_radix4_w<F, lanes>(width, w.get() + offset);
+                    generate_dense_radix4_w<F, lanes, kMacroTwiddleHarmonics>(width, w.get() + offset);
                 } else {
                     const size_t num_blocks = std::max<size_t>(1, stage.tile_width / lanes);
-                    const twiddle::Stage<F> roots(sub_n, 3 * (stage.tile_width - 1));
+                    const twiddle::Stage<F> roots(sub_n, kMacroTwiddleHarmonics * (stage.tile_width - 1));
                     for (size_t b = 0; b < num_blocks; ++b) {
+                        F* const block = w.get() + offset + b * kMacroTwiddleScalars * lanes;
                         for (size_t l = 0; l < lanes; ++l) {
                             const size_t index = (b * lanes + l) & (width - 1);
-                            for (size_t m = 0; m < 3; ++m) {
+                            for (size_t m = 0; m < kMacroTwiddleHarmonics; ++m) {
                                 const auto p = roots.forward(index * (m + 1));
-                                w[offset + b * 6 * lanes + 2 * m * lanes + l] = p.c;
-                                w[offset + b * 6 * lanes + (2 * m + 1) * lanes + l] = p.s;
+                                block[2 * m * lanes + l] = p.c;
+                                block[(2 * m + 1) * lanes + l] = p.s;
                             }
                         }
                     }
-                    F* coarse = w.get() + offset + 6 * stage.tile_width;
-                    generate_dense_radix4_w<F, 1>(width / stage.tile_width, coarse);
+                    // use the roots at the first position of each tile as its coarse factors
+                    F* coarse = w.get() + offset + kMacroTwiddleScalars * stage.tile_width;
+                    generate_dense_radix4_w<F, 1, kMacroTwiddleHarmonics>(width / stage.tile_width, coarse);
                 }
                 offset += stage.w_stride;
             }
@@ -330,7 +338,7 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
     }
 
     /**
-     * initialize radix-4 digit-reversal table
+     * map natural output rows to physical DIF leaves by reversing signed radix-4 digits
      * @param num_micro_ffts
      * @param num_macro_stages
      * @param radix4_digit_reversal
@@ -343,7 +351,9 @@ namespace zldsp::fft::HWY_NAMESPACE::common {
             size_t index = i;
             for (size_t digit_index = 0; digit_index < num_macro_stages; ++digit_index) {
                 const size_t digit = index & 3;
-                index >>= 2;
+                // arm 3 uses digit -1, so rewrite 4*j + 3 as 4*(j + 1) - 1
+                // the hybrid tail applies the final carry as a one-bin rotation
+                index = (index >> 2) + (digit == 3);
                 reversed_index = (reversed_index << 2) | digit;
             }
             radix4_digit_reversal[i] = reversed_index;

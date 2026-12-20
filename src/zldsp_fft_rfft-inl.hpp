@@ -329,7 +329,7 @@ namespace zldsp::fft::HWY_NAMESPACE {
         }
 
         /**
-         * execute forward RFFT; a disjoint hybrid output can receive the CFFT directly and be post-processed in place
+         * execute forward RFFT, fusing the transpose and post-processing for single tiles and paired bands
          * @tparam OutPtr
          * @param in
          * @param out
@@ -339,8 +339,9 @@ namespace zldsp::fft::HWY_NAMESPACE {
         void execute_forward(const F* in, OutPtr out, const std::span<F> scratch) const noexcept {
             F* data = check_scratch(scratch);
             if (state_.num_macro_stages != 0 && reuse_outputs_ && !forward_buffers_overlap(in, out)) {
-                common::execute_cfft<true>(state_, common::AoSPtr<const F>{in}, out, data);
-                common::execute_rfft_forward_post_inplace(out, state_.cfft_order, rfft_w_.get());
+                common::execute_hybrid_macro<true>(state_, common::AoSPtr<const F>{in}, data);
+                common::dispatch_hybrid_rfft_forward_tail(state_, out, data, at(data, forward_cfft_output_),
+                                                          rfft_w_.get());
                 return;
             }
             const auto forward_cfft_output = at(data, forward_cfft_output_);
